@@ -102,7 +102,15 @@ class InstallerIntegrationTests(unittest.TestCase):
                 )
         return snapshot
 
-    def test_rerun_preserves_config_and_failed_update_changes_nothing(self) -> None:
+    def test_invalid_source_creates_no_installation_paths(self) -> None:
+        (self.project / "wallpapers/undeclared.png").write_bytes(tiny_png(90))
+
+        failed = self._run_installer()
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_rerun_preserves_config_and_invalid_source_changes_nothing(self) -> None:
         first = self._run_installer()
         self.assertEqual(first.returncode, 0, first.stderr)
 

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import unittest
 from datetime import timedelta
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from urllib.error import URLError
 
 from _support import weather_payload
 
-from kanagawa_cat.weather import parse_weather
+from kanagawa_cat.weather import fetch_weather, parse_weather
 
 CURRENT_NUMERIC_FIELDS = (
     "temperature_2m",
@@ -25,12 +28,12 @@ CURRENT_NUMERIC_FIELDS = (
 
 class WeatherParsingTests(unittest.TestCase):
     def test_local_timestamp_uses_location_offset(self) -> None:
-        parsed = parse_weather(
+        weather = parse_weather(
             weather_payload(current_time="2026-01-15T07:45", utc_offset_seconds=19_800)
         )
 
-        self.assertEqual(parsed.weather.timestamp.utcoffset(), timedelta(hours=5.5))
-        self.assertEqual(parsed.weather.timestamp.hour, 7)
+        self.assertEqual(weather.timestamp.utcoffset(), timedelta(hours=5.5))
+        self.assertEqual(weather.timestamp.hour, 7)
 
     def test_rain_and_showers_inside_trailing_window_are_recent(self) -> None:
         for field in ("rain", "showers"):
@@ -48,8 +51,8 @@ class WeatherParsingTests(unittest.TestCase):
                     "visibility": [100000.0, 100000.0, 100000.0],
                 }
                 hourly[field][1] = 0.4
-                parsed = parse_weather(weather_payload(hourly=hourly), 3.0)
-                self.assertTrue(parsed.rain_recently)
+                weather = parse_weather(weather_payload(hourly=hourly), 3.0)
+                self.assertTrue(weather.rain_recently)
 
     def test_rainy_wmo_family_counts_without_reported_rain_amount(self) -> None:
         hourly = {
@@ -140,11 +143,11 @@ class WeatherParsingTests(unittest.TestCase):
             "visibility": [100000.0],
         }
 
-        parsed = parse_weather(weather_payload(hourly=hourly), 0.0)
+        weather = parse_weather(weather_payload(hourly=hourly), 0.0)
 
-        self.assertFalse(parsed.rain_recently)
-        self.assertEqual(parsed.weather.low_cloud, 5.0)
-        self.assertEqual(parsed.weather.visibility_m, 100000.0)
+        self.assertFalse(weather.rain_recently)
+        self.assertEqual(weather.low_cloud, 5.0)
+        self.assertEqual(weather.visibility_m, 100000.0)
 
     def test_malformed_required_current_data_fails(self) -> None:
         malformed_payloads = [
@@ -182,14 +185,15 @@ class WeatherParsingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_weather(weather_payload(weather_code=2.5))
 
-        parsed = parse_weather(weather_payload(weather_code=123))
-        self.assertEqual(parsed.weather.raw_code, 123)
-        self.assertEqual(parsed.weather.family, "unknown")
+        weather = parse_weather(weather_payload(weather_code=123))
+        self.assertEqual(weather.raw_code, 123)
+        self.assertEqual(weather.family, "unknown")
 
-    def test_is_day_is_optional_but_invalid_present_values_fail(self) -> None:
+    def test_is_day_is_required_and_invalid_values_fail(self) -> None:
         payload = weather_payload()
         del payload["current"]["is_day"]
-        self.assertIsNone(parse_weather(payload).weather.is_day)
+        with self.assertRaises(ValueError):
+            parse_weather(payload)
 
         for invalid in (None, 2, float("nan"), "day"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -239,6 +243,69 @@ class WeatherParsingTests(unittest.TestCase):
         hourly["weather_code"] = [2.5]
         with self.assertRaises(ValueError):
             parse_weather(weather_payload(hourly=hourly), 3.0)
+
+
+class WeatherTransportTests(unittest.TestCase):
+    @staticmethod
+    def _response(body: bytes) -> MagicMock:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = body
+        response.headers.get.return_value = ""
+        return response
+
+    @staticmethod
+    def _fetch() -> dict[str, object]:
+        return fetch_weather(
+            latitude="1",
+            longitude="2",
+            altitude=None,
+            recent_rain_hours=3.0,
+            user_agent="test",
+        )
+
+    def test_retryable_fetch_failure_retries(self) -> None:
+        response = self._response(b'{"ok": true}')
+        with patch(
+            "kanagawa_cat.weather.urlopen",
+            side_effect=[URLError("temporary"), response],
+        ) as open_url:
+            payload = self._fetch()
+
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(open_url.call_count, 2)
+
+    def test_malformed_json_retries_three_times(self) -> None:
+        response = self._response(b"not json")
+        with (
+            patch("kanagawa_cat.weather.urlopen", return_value=response) as open_url,
+            self.assertRaisesRegex(RuntimeError, "after 3 attempts"),
+        ):
+            self._fetch()
+
+        self.assertEqual(open_url.call_count, 3)
+
+    def test_diagnostic_write_failure_is_not_retried(self) -> None:
+        response = self._response(b'{"ok": true}')
+        with (
+            patch("kanagawa_cat.weather.urlopen", return_value=response) as open_url,
+            patch(
+                "kanagawa_cat.weather._write_text_atomic",
+                side_effect=OSError("disk full"),
+            ) as write_diagnostic,
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            fetch_weather(
+                latitude="1",
+                longitude="2",
+                altitude=None,
+                recent_rain_hours=3.0,
+                user_agent="test",
+                diagnostic_file=Path("diagnostic.json"),
+            )
+
+        open_url.assert_called_once()
+        write_diagnostic.assert_called_once()
 
 
 if __name__ == "__main__":

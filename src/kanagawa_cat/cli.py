@@ -6,7 +6,6 @@ import argparse
 import math
 import os
 import sys
-import tempfile
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,7 +16,7 @@ from . import dms
 from .selection import SelectionContext, select_wallpaper
 from .weather import (
     JsonObject,
-    ParsedWeather,
+    Weather,
     fetch_weather,
     parse_timestamp,
     parse_weather,
@@ -41,10 +40,6 @@ class Config:
     @property
     def response_file(self) -> Path:
         return self.state_dir / "open-meteo.json"
-
-    @property
-    def last_wallpaper_file(self) -> Path:
-        return self.state_dir / "last-wallpaper"
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,33 +202,15 @@ def parse_args(argv: list[str] | None = None) -> CliArgs:
     )
 
 
-def _write_text_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=path.parent, delete=False
-    ) as temp_file:
-        temporary_path = Path(temp_file.name)
-        temp_file.write(text)
-    temporary_path.replace(path)
-
-
 def _format_weather_time(timestamp: datetime) -> str:
     if timestamp.utcoffset() == UTC.utcoffset(None):
         return timestamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return timestamp.isoformat()
 
 
-def print_diagnostics(
-    parsed: ParsedWeather, context: SelectionContext, pick: str
-) -> None:
-    weather = parsed.weather
-    raw_code = "unknown" if weather.raw_code is None else str(weather.raw_code)
-    if weather.is_day is True:
-        daylight = "day (Open-Meteo)"
-    elif weather.is_day is False:
-        daylight = "night (Open-Meteo)"
-    else:
-        daylight = "unknown (clock estimate)"
+def print_diagnostics(weather: Weather, context: SelectionContext, pick: str) -> None:
+    raw_code = str(weather.raw_code)
+    daylight = "day (Open-Meteo)" if weather.is_day else "night (Open-Meteo)"
     print(f"Open-Meteo time: {_format_weather_time(weather.timestamp)}")
     print(
         f"Selection time: month={context.month} hour={context.hour} day-of-year={context.doy}"
@@ -248,7 +225,7 @@ def print_diagnostics(
         "Precipitation / rain / showers / snowfall: "
         f"{weather.precip} / {weather.rain} / {weather.showers} mm / {weather.snowfall_cm} cm"
     )
-    print(f"Recent rain: {'yes' if parsed.rain_recently else 'no'}")
+    print(f"Recent rain: {'yes' if weather.rain_recently else 'no'}")
     print(f"Selected wallpaper: {pick}")
     print(
         "Weather data by Open-Meteo.com: https://open-meteo.com/ "
@@ -291,13 +268,11 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
         payload = _load_payload(args, config)
-        parsed = parse_weather(payload, config.recent_rain_hours)
+        weather = parse_weather(payload, config.recent_rain_hours)
         override_time = parse_timestamp(args.now) if args.now is not None else None
-        context = SelectionContext.from_weather(
-            parsed.weather, parsed.rain_recently, override_time
-        )
+        context = SelectionContext.from_weather(weather, override_time)
         pick = select_wallpaper(context)
-        print_diagnostics(parsed, context, pick)
+        print_diagnostics(weather, context, pick)
 
         selected_path = config.wallpaper_dir / pick
         if not selected_path.is_file():
@@ -312,7 +287,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             dms.set_wallpaper(selected_path)
             print("Wallpaper changed.")
-        _write_text_atomic(config.last_wallpaper_file, selected + "\n")
         return 0
     except Exception as exc:  # noqa: BLE001 - CLI boundary reports operational errors
         print(f"kanagawa-cat: {exc}", file=sys.stderr)

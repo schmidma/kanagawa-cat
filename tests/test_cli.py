@@ -125,7 +125,6 @@ class CliExecutionTests(unittest.TestCase):
         ]
         with (
             patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
-            patch("kanagawa_cat.cli._write_text_atomic") as write_state,
             patch("kanagawa_cat.cli.dms.get_wallpaper") as get_wallpaper,
             patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
         ):
@@ -133,7 +132,6 @@ class CliExecutionTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertFalse(self.state.exists())
-        write_state.assert_not_called()
         get_wallpaper.assert_not_called()
         set_wallpaper.assert_not_called()
 
@@ -249,10 +247,7 @@ class CliExecutionTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         set_wallpaper.assert_not_called()
-        self.assertEqual(
-            (self.state / "last-wallpaper").read_text(encoding="utf-8"),
-            f"{selected_path}\n",
-        )
+        self.assertFalse(self.state.exists())
 
 
 if __name__ == "__main__":

@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import gzip
+import http.client
 import json
 import math
 import tempfile
-from collections.abc import Callable
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Protocol, Self, cast
+from typing import cast
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-type JsonScalar = str | int | float | bool | None
-type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
-type JsonObject = dict[str, JsonValue]
-type JsonArray = list[JsonValue]
+type JsonObject = dict[str, object]
+type JsonArray = list[object]
 
 OPEN_METEO_BASE_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_CURRENT_FIELDS = (
@@ -69,22 +68,12 @@ SNOW_FAMILIES = ("snow", "snow_grains", "snow_showers")
 HOURLY_MATCH_TOLERANCE_SECONDS = 90 * 60
 
 
-class UrlopenResponse(Protocol):
-    def __enter__(self) -> Self: ...
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> object: ...
-    def read(self) -> bytes: ...
-    def getheader(self, name: str) -> object: ...
-
-    @property
-    def headers(self) -> object: ...
-
-
 @dataclass(frozen=True, slots=True)
 class Weather:
     timestamp: datetime
-    raw_code: int | None
+    raw_code: int
     family: str
-    is_day: bool | None
+    is_day: bool
     temp: float
     cloud: float
     low_cloud: float
@@ -96,6 +85,7 @@ class Weather:
     rain: float
     showers: float
     snowfall_cm: float
+    rain_recently: bool
 
     @property
     def is_clearish_family(self) -> bool:
@@ -129,18 +119,12 @@ class Weather:
         )
 
     @property
-    def uses_snowy_ground(self) -> bool:
+    def use_snowy_scene(self) -> bool:
         return self.temp <= 2
 
     @property
     def is_dry(self) -> bool:
         return not self.is_precip_family and not self.has_active_precip
-
-
-@dataclass(frozen=True, slots=True)
-class ParsedWeather:
-    weather: Weather
-    rain_recently: bool
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -200,10 +184,10 @@ def bool_or_none(value: object) -> bool | None:
 
 
 def load_json_object(text: str, message: str) -> JsonObject:
-    value = cast(JsonValue, json.loads(text))
+    value = cast(object, json.loads(text))
     if not isinstance(value, dict):
         raise TypeError(message)
-    return value
+    return cast(JsonObject, value)
 
 
 def read_json_object(path: Path, message: str) -> JsonObject:
@@ -225,14 +209,14 @@ def required_json_object(data: JsonObject, key: str, message: str) -> JsonObject
     return value
 
 
-def json_sequence_value(data: JsonObject, key: str, index: int) -> JsonValue | None:
+def json_sequence_value(data: JsonObject, key: str, index: int) -> object | None:
     values = json_array(data.get(key))
     if values is None or index < 0 or index >= len(values):
         return None
     return values[index]
 
 
-def weather_code_family(code: int | None) -> str:
+def weather_code_family(code: int) -> str:
     if code == 0:
         return "clear"
     if code == 1:
@@ -360,7 +344,7 @@ def was_rain_recently(payload: JsonObject, timestamp: datetime, hours: float) ->
     return rain_recently
 
 
-def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> ParsedWeather:
+def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Weather:
     """Validate an Open-Meteo response and derive weather for selection."""
     current = required_json_object(
         payload, "current", "Open-Meteo payload has no current object"
@@ -373,8 +357,8 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Parsed
     timestamp = parse_local_open_meteo_timestamp(current_time, offset)
     raw_code = required_integer(current.get("weather_code"), "current.weather_code")
     is_day = bool_or_none(current.get("is_day"))
-    if "is_day" in current and is_day is None:
-        raise ValueError("Open-Meteo field current.is_day is invalid")
+    if is_day is None:
+        raise ValueError("Open-Meteo field current.is_day is missing or invalid")
 
     hourly = required_json_object(
         payload, "hourly", "Open-Meteo payload has no hourly object"
@@ -407,11 +391,9 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Parsed
         rain=required_number(current.get("rain"), "current.rain"),
         showers=required_number(current.get("showers"), "current.showers"),
         snowfall_cm=required_number(current.get("snowfall"), "current.snowfall"),
-    )
-    return ParsedWeather(
-        weather=weather,
         rain_recently=was_rain_recently(payload, timestamp, recent_rain_hours),
     )
+    return weather
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
@@ -422,21 +404,6 @@ def _write_text_atomic(path: Path, text: str) -> None:
         temp_path = Path(temp_file.name)
         temp_file.write(text)
     temp_path.replace(path)
-
-
-def _response_content_encoding(response: object) -> str:
-    getheader = getattr(response, "getheader", None)
-    if callable(getheader):
-        value = cast(Callable[[str], object], getheader)("Content-Encoding")
-        if isinstance(value, str):
-            return value.lower()
-    headers = getattr(response, "headers", None)
-    get = getattr(headers, "get", None)
-    if callable(get):
-        value = cast(Callable[[str], object], get)("Content-Encoding")
-        if isinstance(value, str):
-            return value.lower()
-    return ""
 
 
 def open_meteo_query(
@@ -472,20 +439,35 @@ def fetch_weather(
         headers={"User-Agent": user_agent, "Accept-Encoding": "gzip"},
     )
     last_error: Exception | None = None
+    payload: JsonObject | None = None
+    text = ""
     for _attempt in range(3):
         try:
-            with cast(UrlopenResponse, urlopen(request, timeout=12)) as response:
+            with urlopen(request, timeout=12) as response:
                 body = response.read()
-                if "gzip" in _response_content_encoding(response):
+                encoding = response.headers.get("Content-Encoding", "")
+                if "gzip" in encoding.lower():
                     body = gzip.decompress(body)
             text = body.decode("utf-8")
-            payload = load_json_object(
-                text, "Open-Meteo response was not a JSON object"
-            )
-            if diagnostic_file is not None:
-                _write_text_atomic(diagnostic_file, text)
-            return payload
-        except Exception as exc:  # noqa: BLE001 - retry all transport/decoding failures
+            decoded = cast(object, json.loads(text))
+        except (
+            OSError,
+            http.client.HTTPException,
+            EOFError,
+            zlib.error,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as exc:
             last_error = exc
-    detail = f": {last_error}" if last_error is not None else ""
-    raise RuntimeError(f"fresh Open-Meteo request failed after 3 attempts{detail}")
+            continue
+        if not isinstance(decoded, dict):
+            last_error = TypeError("Open-Meteo response was not a JSON object")
+            continue
+        payload = cast(JsonObject, decoded)
+        break
+    if payload is None:
+        detail = f": {last_error}" if last_error is not None else ""
+        raise RuntimeError(f"fresh Open-Meteo request failed after 3 attempts{detail}")
+    if diagnostic_file is not None:
+        _write_text_atomic(diagnostic_file, text)
+    return payload

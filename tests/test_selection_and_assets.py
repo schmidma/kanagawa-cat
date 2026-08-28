@@ -34,6 +34,7 @@ def make_weather(
     rain: float = 0.0,
     showers: float = 0.0,
     snowfall_cm: float = 0.0,
+    rain_recently: bool = False,
 ) -> Weather:
     return Weather(
         timestamp=timestamp or datetime.fromisoformat("2026-04-10T12:00+09:00"),
@@ -51,26 +52,29 @@ def make_weather(
         rain=rain,
         showers=showers,
         snowfall_cm=snowfall_cm,
+        rain_recently=rain_recently,
     )
 
 
-def pick(weather: Weather, *, rain_recently: bool = False) -> str:
-    return select_wallpaper(SelectionContext.from_weather(weather, rain_recently))
+def pick(weather: Weather) -> str:
+    return select_wallpaper(SelectionContext.from_weather(weather))
 
 
-def selectable_png_literals() -> set[str]:
+def referenced_png_literals() -> set[str]:
     tree = ast.parse(SELECTION_SOURCE.read_text(encoding="utf-8"))
-    selector = next(
+    selectors = (
         node
         for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "select_wallpaper"
+        if isinstance(node, ast.FunctionDef)
+        and node.name in ("select_wallpaper", "_select_day", "_select_night")
     )
     return {
-        node.value
-        for node in ast.walk(selector)
-        if isinstance(node, ast.Constant)
-        and isinstance(node.value, str)
-        and node.value.endswith(".png")
+        child.value
+        for selector in selectors
+        for child in ast.walk(selector)
+        if isinstance(child, ast.Constant)
+        and isinstance(child.value, str)
+        and child.value.endswith(".png")
     }
 
 
@@ -82,25 +86,22 @@ class SelectionTests(unittest.TestCase):
                 make_weather(
                     timestamp=datetime.fromisoformat("2026-04-10T08:00+09:00")
                 ),
-                False,
                 "sunny-fresh-morning.png",
             ),
             (
                 "summer night",
                 make_weather(
-                    timestamp=datetime.fromisoformat("2026-07-10T23:00+09:00"),
+                    timestamp=datetime.fromisoformat("2026-07-10T01:00+09:00"),
                     is_day=False,
                     temp=20.0,
                 ),
-                False,
                 "fireflies-night.png",
             ),
             (
                 "autumn golden hour",
                 make_weather(
-                    timestamp=datetime.fromisoformat("2026-10-10T17:00+09:00")
+                    timestamp=datetime.fromisoformat("2026-09-10T17:00+09:00")
                 ),
-                False,
                 "maple-golden-hour.png",
             ),
             (
@@ -109,25 +110,21 @@ class SelectionTests(unittest.TestCase):
                     timestamp=datetime.fromisoformat("2026-01-10T12:00+09:00"),
                     temp=0.0,
                 ),
-                False,
                 "snowy-clear-day.png",
             ),
             (
                 "fog",
                 make_weather(code=45, visibility_m=500.0),
-                False,
                 "dense-fog-day.png",
             ),
             (
                 "strong rain",
                 make_weather(code=63, precip=1.2, rain=1.2),
-                False,
                 "strong-rain-day.png",
             ),
             (
                 "heavy rain",
                 make_weather(code=65, precip=2.0, rain=2.0),
-                False,
                 "heavy-rain-day.png",
             ),
             (
@@ -139,25 +136,21 @@ class SelectionTests(unittest.TestCase):
                     temp=-3.0,
                     snowfall_cm=1.0,
                 ),
-                False,
                 "heavy-snow-night.png",
             ),
             (
                 "thunderstorm",
                 make_weather(code=95, precip=1.0),
-                False,
                 "thunderstorm-day.png",
             ),
             (
                 "slight hail by day",
                 make_weather(code=96, precip=1.0),
-                False,
                 "hail-day.png",
             ),
             (
                 "heavy hail by day",
                 make_weather(code=99, precip=2.0),
-                False,
                 "thunderstorm-with-hail-day.png",
             ),
             (
@@ -168,35 +161,32 @@ class SelectionTests(unittest.TestCase):
                     is_day=False,
                     precip=1.0,
                 ),
-                False,
                 "hail-night.png",
             ),
             (
                 "wind",
                 make_weather(wind_kmh=40.0),
-                False,
                 "windy-clear-day.png",
             ),
             (
                 "recent rain",
-                make_weather(code=1, cloud=30.0),
-                True,
+                make_weather(code=1, cloud=30.0, rain_recently=True),
                 "sunbreak-after-rain.png",
             ),
         ]
 
-        for label, weather, rain_recently, expected in cases:
+        for label, weather, expected in cases:
             with self.subTest(label=label):
-                self.assertEqual(pick(weather, rain_recently=rain_recently), expected)
+                self.assertEqual(pick(weather), expected)
 
     def test_context_uses_weather_location_time_and_explicit_override(self) -> None:
         weather = make_weather(
             timestamp=datetime.fromisoformat("2026-12-31T23:30+09:00")
         )
 
-        location_context = SelectionContext.from_weather(weather, False)
+        location_context = SelectionContext.from_weather(weather)
         override_context = SelectionContext.from_weather(
-            weather, False, datetime.fromisoformat("2027-03-01T06:15-05:00")
+            weather, datetime.fromisoformat("2027-03-01T06:15-05:00")
         )
 
         self.assertEqual(
@@ -211,19 +201,47 @@ class SelectionTests(unittest.TestCase):
     def test_daylight_comes_from_weather_even_with_override(self) -> None:
         weather = make_weather(is_day=False)
         context = SelectionContext.from_weather(
-            weather, False, datetime.fromisoformat("2027-07-01T12:00+00:00")
+            weather, datetime.fromisoformat("2027-07-01T12:00+00:00")
         )
-        self.assertFalse(context.is_daytime)
         self.assertEqual(select_wallpaper(context), "clear-crescent-night.png")
+
+    def test_dusk_uses_clock_window_even_when_api_reports_night(self) -> None:
+        timestamp = datetime.fromisoformat("2026-04-10T19:00+09:00")
+        cases = [
+            (make_weather(timestamp=timestamp, is_day=False), "warm-dusk.png"),
+            (
+                make_weather(
+                    timestamp=timestamp,
+                    code=61,
+                    is_day=False,
+                    precip=0.5,
+                    rain=0.5,
+                ),
+                "rainy-dusk.png",
+            ),
+            (
+                make_weather(
+                    timestamp=timestamp,
+                    code=45,
+                    is_day=False,
+                    precip=0.2,
+                ),
+                "foggy-dusk.png",
+            ),
+        ]
+
+        for weather, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(pick(weather), expected)
 
 
 class WallpaperAssetTests(unittest.TestCase):
-    def test_every_wallpaper_is_selectable(self) -> None:
+    def test_every_wallpaper_is_referenced_by_the_selector(self) -> None:
         actual = {path.name for path in WALLPAPER_DIR.glob("*.png")}
-        selectable = selectable_png_literals()
+        referenced = referenced_png_literals()
 
         self.assertEqual(len(actual), 62)
-        self.assertEqual(selectable, actual)
+        self.assertEqual(referenced, actual)
 
     def test_checksum_manifest_has_exact_asset_set_and_hashes(self) -> None:
         entries: dict[str, str] = {}

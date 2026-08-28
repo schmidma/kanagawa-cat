@@ -20,25 +20,12 @@ print(path)
 ') || fail 'the zipapp shebang requires an absolute Python path without whitespace or newlines'
 
 case $0 in
-    */*) installer=$0 ;;
-    *)
-        installer=
-        old_ifs=$IFS
-        IFS=:
-        for directory in $PATH; do
-            [ -n "$directory" ] || directory=.
-            if [ -f "$directory/$0" ]; then
-                installer=$directory/$0
-                break
-            fi
-        done
-        IFS=$old_ifs
-        [ -n "$installer" ] || fail 'could not locate install.sh'
-        ;;
+    */*) ;;
+    *) fail 'run the installer by path, for example ./install.sh' ;;
 esac
 root_dir=$("$python_path" -c \
     'import os, sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' \
-    "$installer") || fail 'could not locate the source root'
+    "$0") || fail 'could not locate the source root'
 
 [ -d "$root_dir/src/kanagawa_cat" ] || fail 'src/kanagawa_cat is missing'
 [ -f "$root_dir/wallpapers/SHA256SUMS" ] || fail 'wallpaper checksums are missing'
@@ -51,11 +38,12 @@ wallpaper_parent=$HOME/.local/share/kanagawa-cat
 wallpaper_dir=$wallpaper_parent/wallpapers
 app_config_dir=$HOME/.config/kanagawa-cat
 config_file=$app_config_dir/config.toml
-state_dir=$HOME/.local/state/kanagawa-cat
 user_unit_dir=$HOME/.config/systemd/user
 
 active_temp=
 stage_dir=
+wallpaper_stage=
+wallpaper_backup_root=
 wallpaper_backup=
 cleanup() {
     [ -z "$active_temp" ] || rm -f -- "$active_temp"
@@ -67,6 +55,8 @@ cleanup() {
             rm -rf -- "$wallpaper_backup"
         fi
     fi
+    [ -z "$wallpaper_stage" ] || rm -rf -- "$wallpaper_stage"
+    [ -z "$wallpaper_backup_root" ] || rm -rf -- "$wallpaper_backup_root"
     [ -z "$stage_dir" ] || rm -rf -- "$stage_dir"
 }
 trap cleanup 0
@@ -90,9 +80,9 @@ install_atomic() {
     active_temp=
 }
 
-# Stage all inputs before changing installed files.
-mkdir -p "$wallpaper_parent" || fail "could not create $wallpaper_parent"
-stage_dir=$(mktemp -d "$wallpaper_parent/.install.XXXXXX")
+# Stage and validate all inputs outside the installation directories.
+stage_dir=$(mktemp -d "${TMPDIR:-/tmp}/kanagawa-cat.XXXXXX") ||
+    fail 'could not create a temporary staging directory'
 staged_sources=$stage_dir/app
 staged_zipapp=$stage_dir/kanagawa-cat
 staged_wallpapers=$stage_dir/wallpapers
@@ -151,25 +141,32 @@ cp -- "$root_dir/config.example.toml" "$staged_config"
     "$staged_config" || fail 'example configuration is invalid TOML'
 
 # Create standard user directories only after validating all inputs.
-mkdir -p "$bin_dir" "$app_config_dir" "$state_dir" "$user_unit_dir"
+mkdir -p "$bin_dir" "$app_config_dir" "$user_unit_dir" "$wallpaper_parent"
 reject_file_destination "$bin_dir/kanagawa-cat"
 reject_file_destination "$user_unit_dir/kanagawa-cat.service"
 reject_file_destination "$user_unit_dir/kanagawa-cat.timer"
 reject_file_destination "$config_file"
 
+# Copy validated wallpapers onto the destination filesystem for an atomic swap.
+wallpaper_stage=$(mktemp -d "$wallpaper_parent/.install.XXXXXX")
+cp -R -- "$staged_wallpapers/." "$wallpaper_stage/"
+
 install_atomic "$staged_zipapp" "$bin_dir/kanagawa-cat" 755
 
-wallpaper_backup=$stage_dir/wallpapers.previous
 if [ -e "$wallpaper_dir" ] || [ -L "$wallpaper_dir" ]; then
+    wallpaper_backup_root=$(mktemp -d "$wallpaper_parent/.backup.XXXXXX")
+    wallpaper_backup=$wallpaper_backup_root/wallpapers
     mv -T -- "$wallpaper_dir" "$wallpaper_backup"
 fi
 [ ! -e "$wallpaper_dir" ] && [ ! -L "$wallpaper_dir" ] ||
     fail "wallpaper destination was not cleared: $wallpaper_dir"
-mv -T -- "$staged_wallpapers" "$wallpaper_dir"
-if [ -e "$wallpaper_backup" ] || [ -L "$wallpaper_backup" ]; then
-    rm -rf -- "$wallpaper_backup"
+mv -T -- "$wallpaper_stage" "$wallpaper_dir"
+wallpaper_stage=
+if [ -n "$wallpaper_backup_root" ]; then
+    rm -rf -- "$wallpaper_backup_root"
 fi
 wallpaper_backup=
+wallpaper_backup_root=
 
 install_atomic "$staged_service" "$user_unit_dir/kanagawa-cat.service" 644
 install_atomic "$staged_timer" "$user_unit_dir/kanagawa-cat.timer" 644
