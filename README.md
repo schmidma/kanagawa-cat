@@ -1,6 +1,6 @@
 # Kanagawa Cat
 
-Kanagawa Cat selects a coordinated 4K wallpaper for the current weather, season, and time of day, then applies it through DankMaterialShell (DMS).
+Kanagawa Cat selects a 4K wallpaper based on the current weather, season, and time of day, then applies it through DankMaterialShell (DMS).
 
 This is an experimental Linux project. It currently targets DMS 1.5.3, systemd user services, and Northern Hemisphere seasons.
 
@@ -44,7 +44,7 @@ Run an update immediately:
 kanagawa-cat
 ```
 
-Inspect scheduled updates:
+Check the timer and recent update logs:
 
 ```sh
 systemctl --user status kanagawa-cat.timer
@@ -84,10 +84,10 @@ uv run ruff format --check .
 uv run basedpyright
 ```
 
-The preview is installed from source with `install.sh`; wheel and package-index installation are not supported yet.
+`install.sh` installs the application directly from the source checkout. Wheel and package-index installation are not supported yet.
 
 ## Licenses
 
 The software is available under the [MIT License](LICENSE). The wallpapers are offered under [CC BY 4.0](LICENSE-ARTWORK), to the extent applicable rights exist.
 
-For reuse, credit `Kanagawa Cat by schmidma`, note that the images were generated with OpenAI image generation, and indicate modifications. See [`ARTWORK.md`](ARTWORK.md) for the generation process.
+For reuse, credit `Kanagawa Cat by schmidma`, note the use of OpenAI image generation, and indicate any modifications. See [`ARTWORK.md`](ARTWORK.md) for details.

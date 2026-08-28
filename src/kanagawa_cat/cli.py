@@ -1,4 +1,4 @@
-"""Command-line orchestration and configuration."""
+"""CLI for selecting and applying wallpapers."""
 
 from __future__ import annotations
 
@@ -111,9 +111,9 @@ def _read_toml(path: Path, *, required: bool) -> dict[str, object]:
     except FileNotFoundError:
         if not required:
             return {}
-        raise ValueError(f"configuration file does not exist: {path}") from None
+        raise ValueError(f"configuration file not found: {path}") from None
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ValueError(f"could not read configuration {path}: {exc}") from exc
+        raise ValueError(f"could not read configuration file {path}: {exc}") from exc
     return cast(dict[str, object], value)
 
 
@@ -172,20 +172,22 @@ def load_config(args: CliArgs) -> Config:
 
 def parse_args(argv: list[str] | None = None) -> CliArgs:
     parser = argparse.ArgumentParser(
-        description="Select a Kanagawa Cat DMS wallpaper from Open-Meteo weather."
+        description="Select and apply a Kanagawa Cat wallpaper based on Open-Meteo weather."
     )
     parser.add_argument(
-        "--dry-run", action="store_true", help="print diagnostics without changing DMS"
+        "--dry-run",
+        action="store_true",
+        help="show diagnostics without changing the wallpaper",
     )
     parser.add_argument(
         "--json-file",
         type=Path,
-        help="read an Open-Meteo JSON fixture instead of fetching",
+        help="read weather from this Open-Meteo JSON file instead of fetching live data",
     )
     parser.add_argument(
         "--now",
         metavar="ISO_TIMESTAMP",
-        help="override the location time for selection",
+        help="override the selection time with this ISO timestamp",
     )
     parser.add_argument(
         "--config", type=Path, help="read configuration from this TOML file"
@@ -227,27 +229,27 @@ def print_diagnostics(
     weather = parsed.weather
     raw_code = "unknown" if weather.raw_code is None else str(weather.raw_code)
     if weather.is_day is True:
-        is_day = "1 (Open-Meteo)"
+        daylight = "day (Open-Meteo)"
     elif weather.is_day is False:
-        is_day = "0 (Open-Meteo)"
+        daylight = "night (Open-Meteo)"
     else:
-        is_day = "unknown (clock fallback)"
+        daylight = "unknown (clock estimate)"
     print(f"Open-Meteo time: {_format_weather_time(weather.timestamp)}")
     print(
-        f"selection time: month={context.month} hour={context.hour} day-of-year={context.doy}"
+        f"Selection time: month={context.month} hour={context.hour} day-of-year={context.doy}"
     )
     print(f"WMO code / family: {raw_code} / {weather.family}")
-    print(f"is day: {is_day}")
-    print(f"temperature: {weather.temp}°C")
-    print(f"cloud / low cloud: {weather.cloud}% / {weather.low_cloud}%")
-    print(f"visibility / humidity: {weather.visibility_m} m / {weather.humidity}%")
-    print(f"wind / gusts: {weather.wind_kmh:.1f} / {weather.gust_kmh:.1f} km/h")
+    print(f"Daylight: {daylight}")
+    print(f"Temperature: {weather.temp}°C")
+    print(f"Cloud / low cloud: {weather.cloud}% / {weather.low_cloud}%")
+    print(f"Visibility / humidity: {weather.visibility_m} m / {weather.humidity}%")
+    print(f"Wind / gusts: {weather.wind_kmh:.1f} / {weather.gust_kmh:.1f} km/h")
     print(
-        "precipitation / rain / showers / snowfall: "
+        "Precipitation / rain / showers / snowfall: "
         f"{weather.precip} / {weather.rain} / {weather.showers} mm / {weather.snowfall_cm} cm"
     )
-    print(f"recent rain: {1 if parsed.rain_recently else 0}")
-    print(f"selected: {pick}")
+    print(f"Recent rain: {'yes' if parsed.rain_recently else 'no'}")
+    print(f"Selected wallpaper: {pick}")
     print(
         "Weather data by Open-Meteo.com: https://open-meteo.com/ "
         "(CC BY 4.0: https://creativecommons.org/licenses/by/4.0/)"
@@ -261,7 +263,7 @@ def _load_payload(args: CliArgs, config: Config) -> JsonObject:
         )
     if config.latitude is None or config.longitude is None:
         raise ValueError(
-            "live weather fetch requires [location] latitude and longitude "
+            "live weather requires [location] latitude and longitude "
             "(or KANAGAWA_CAT_LATITUDE and KANAGAWA_CAT_LONGITUDE)"
         )
     return fetch_weather(
@@ -299,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
 
         selected_path = config.wallpaper_dir / pick
         if not selected_path.is_file():
-            raise RuntimeError(f"selected wallpaper does not exist: {selected_path}")
+            raise RuntimeError(f"selected wallpaper not found: {selected_path}")
         if args.dry_run:
             print("Dry run: wallpaper was not changed.")
             return 0

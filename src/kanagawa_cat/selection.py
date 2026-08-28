@@ -1,4 +1,4 @@
-"""Kanagawa Cat wallpaper selection rules."""
+"""Wallpaper selection rules."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class SelectionContext:
     def from_weather(
         cls, weather: Weather, rain_recently: bool, now: datetime | None = None
     ) -> SelectionContext:
-        """Build context from location time, optionally overridden for testing."""
+        """Build a context from weather location time or an explicit override."""
         context_time = weather.timestamp if now is None else now
         return cls(
             month=context_time.month,
@@ -57,7 +57,7 @@ class SelectionContext:
             return self.weather.is_day
         if not _warned_missing_is_day:
             print(
-                "Open-Meteo is_day missing; falling back to clock-based daylight.",
+                "Open-Meteo response has no is_day value; using clock-based daylight.",
                 file=sys.stderr,
             )
             _warned_missing_is_day = True
@@ -104,7 +104,7 @@ def day_end_hour(month: int) -> int:
 
 
 def select_wallpaper(context: SelectionContext) -> str:
-    """Choose a bundled wallpaper filename for the current conditions."""
+    """Return the bundled wallpaper filename for these conditions."""
     weather = context.weather
     family = weather.family
     code = weather.raw_code

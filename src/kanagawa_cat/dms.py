@@ -1,4 +1,4 @@
-"""DMS wallpaper IPC operations."""
+"""DMS wallpaper IPC client."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from pathlib import Path
 
 
 class DmsUnavailable(RuntimeError):
-    """DMS is absent or does not provide compatible wallpaper IPC."""
+    """Raised when compatible DMS wallpaper IPC is unavailable."""
 
 
 def get_wallpaper() -> str:
-    """Return DMS's global wallpaper or raise DmsUnavailable."""
+    """Return the global wallpaper or raise DmsUnavailable on IPC failure."""
     try:
         result = subprocess.run(
             ["dms", "ipc", "call", "wallpaper", "get"],
@@ -35,7 +35,7 @@ def get_wallpaper() -> str:
 
 
 def set_wallpaper(path: Path) -> None:
-    """Set DMS's global wallpaper, raising RuntimeError on IPC failure."""
+    """Set the global wallpaper or raise RuntimeError on IPC failure."""
     try:
         result = subprocess.run(
             ["dms", "ipc", "call", "wallpaper", "set", str(path)],
@@ -45,11 +45,11 @@ def set_wallpaper(path: Path) -> None:
             timeout=20,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError(f"failed to set DMS wallpaper: {exc}") from exc
+        raise RuntimeError(f"DMS could not set the wallpaper: {exc}") from exc
     if result.returncode != 0 or result.stdout.strip().startswith("ERROR:"):
         detail = (
             result.stderr.strip()
             or result.stdout.strip()
             or f"exit status {result.returncode}"
         )
-        raise RuntimeError(f"failed to set DMS wallpaper: {detail}")
+        raise RuntimeError(f"DMS could not set the wallpaper: {detail}")

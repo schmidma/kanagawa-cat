@@ -17,7 +17,7 @@ path = sys.executable
 if not os.path.isabs(path) or any(c.isspace() for c in path):
     raise SystemExit(1)
 print(path)
-') || fail 'Python sys.executable must be an absolute path without whitespace or newlines for the zipapp shebang'
+') || fail 'the zipapp shebang requires an absolute Python path without whitespace or newlines'
 
 case $0 in
     */*) installer=$0 ;;
@@ -74,7 +74,7 @@ trap 'exit 1' HUP INT TERM
 
 reject_file_destination() {
     [ ! -d "$1" ] && [ ! -L "$1" ] ||
-        fail "refusing file replacement at directory or symlink: $1"
+        fail "cannot replace a directory or symlink with a file: $1"
 }
 
 install_atomic() {
@@ -90,7 +90,7 @@ install_atomic() {
     active_temp=
 }
 
-# Stage every input before changing any installed file or asset.
+# Stage all inputs before changing installed files.
 mkdir -p "$wallpaper_parent" || fail "could not create $wallpaper_parent"
 stage_dir=$(mktemp -d "$wallpaper_parent/.install.XXXXXX")
 staged_sources=$stage_dir/app
@@ -105,14 +105,14 @@ mkdir -p "$staged_sources" "$staged_wallpapers"
     find kanagawa_cat -type f -name '*.py' \
         -exec cp --parents -- {} "$staged_sources" \;
 )
-[ -f "$staged_sources/kanagawa_cat/cli.py" ] || fail 'application Python sources are incomplete'
+[ -f "$staged_sources/kanagawa_cat/cli.py" ] || fail 'application source is incomplete'
 "$python_path" -m zipapp "$staged_sources" \
     --compress \
     --main 'kanagawa_cat.cli:main' \
     --python "$python_path" \
     --output "$staged_zipapp"
 chmod 755 "$staged_zipapp"
-"$staged_zipapp" --help >/dev/null || fail 'staged application validation failed'
+"$staged_zipapp" --help >/dev/null || fail 'staged application failed its --help check'
 
 find "$root_dir/wallpapers" -mindepth 1 -maxdepth 1 -name '*.png' \
     -exec cp -- {} "$staged_wallpapers/" \;
@@ -140,16 +140,17 @@ fi
 (
     cd "$staged_wallpapers"
     sha256sum --strict -c SHA256SUMS >/dev/null
-) || fail 'copied wallpaper checksum verification failed'
+) || fail 'wallpaper checksum verification failed'
 
 cp -- "$root_dir/systemd/kanagawa-cat.service" "$staged_service"
 cp -- "$root_dir/systemd/kanagawa-cat.timer" "$staged_timer"
 cp -- "$root_dir/config.example.toml" "$staged_config"
-[ -s "$staged_service" ] && [ -s "$staged_timer" ] || fail 'staged systemd unit is empty'
+[ -s "$staged_service" ] && [ -s "$staged_timer" ] ||
+    fail 'staged systemd service or timer is empty'
 "$python_path" -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' \
     "$staged_config" || fail 'example configuration is invalid TOML'
 
-# Create fixed conventional user locations only after all inputs validate.
+# Create standard user directories only after validating all inputs.
 mkdir -p "$bin_dir" "$app_config_dir" "$state_dir" "$user_unit_dir"
 reject_file_destination "$bin_dir/kanagawa-cat"
 reject_file_destination "$user_unit_dir/kanagawa-cat.service"

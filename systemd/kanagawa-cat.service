@@ -1,5 +1,5 @@
 [Unit]
-Description=Update the Kanagawa Cat wallpaper for current weather
+Description=Update the Kanagawa Cat wallpaper based on current weather
 
 [Service]
 Type=oneshot

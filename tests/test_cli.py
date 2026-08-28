@@ -1,4 +1,4 @@
-"""CLI configuration and side-effect ordering tests."""
+"""Verify CLI configuration and side-effect ordering."""
 
 from __future__ import annotations
 

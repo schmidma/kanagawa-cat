@@ -1,4 +1,4 @@
-"""Disposable integration test for the user-local installer."""
+"""Verify installation in an isolated user environment."""
 
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ class InstallerIntegrationTests(unittest.TestCase):
                 )
         return snapshot
 
-    def test_install_rerun_and_invalid_assets_are_transactional(self) -> None:
+    def test_rerun_preserves_config_and_failed_update_changes_nothing(self) -> None:
         first = self._run_installer()
         self.assertEqual(first.returncode, 0, first.stderr)
 

@@ -1,4 +1,4 @@
-"""Wallpaper selection rules and repository asset integrity."""
+"""Verify wallpaper selection and bundled assets."""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ class SelectionTests(unittest.TestCase):
                 "maple-golden-hour.png",
             ),
             (
-                "winter clear snow ground",
+                "clear winter day with snowy ground",
                 make_weather(
                     timestamp=datetime.fromisoformat("2026-01-10T12:00+09:00"),
                     temp=0.0,

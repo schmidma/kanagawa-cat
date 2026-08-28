@@ -340,7 +340,7 @@ def _rain_in_hour(hourly: JsonObject, index: int) -> bool:
 
 
 def was_rain_recently(payload: JsonObject, timestamp: datetime, hours: float) -> bool:
-    """Return whether hourly observations report rain in the trailing window."""
+    """Return whether hourly data reports rain in the trailing window."""
     if hours <= 0:
         return False
     hourly = required_json_object(
@@ -361,7 +361,7 @@ def was_rain_recently(payload: JsonObject, timestamp: datetime, hours: float) ->
 
 
 def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> ParsedWeather:
-    """Validate an Open-Meteo response and derive selection-ready weather."""
+    """Validate an Open-Meteo response and derive weather for selection."""
     current = required_json_object(
         payload, "current", "Open-Meteo payload has no current object"
     )
@@ -465,7 +465,7 @@ def fetch_weather(
     user_agent: str,
     diagnostic_file: Path | None = None,
 ) -> JsonObject:
-    """Fetch fresh weather, retrying failures without using stale responses."""
+    """Fetch fresh weather, retry failures, and never use a stale response."""
     query = open_meteo_query(latitude, longitude, altitude, recent_rain_hours)
     request = Request(
         f"{OPEN_METEO_BASE_URL}?{query}",

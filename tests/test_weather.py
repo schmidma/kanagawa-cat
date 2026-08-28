@@ -1,4 +1,4 @@
-"""Weather parsing and recent-rain behavior."""
+"""Verify weather parsing and recent-rain detection."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""DMS subprocess boundary tests."""
+"""Verify the DMS subprocess boundary."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from kanagawa_cat import dms
 
 class DmsTests(unittest.TestCase):
     @patch("kanagawa_cat.dms.subprocess.run")
-    def test_get_success_constructs_expected_command(self, run) -> None:  # type: ignore[no-untyped-def]
+    def test_get_runs_expected_command(self, run) -> None:  # type: ignore[no-untyped-def]
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="/wallpapers/current.png\n", stderr=""
         )
@@ -29,7 +29,7 @@ class DmsTests(unittest.TestCase):
         )
 
     @patch("kanagawa_cat.dms.subprocess.run")
-    def test_set_success_constructs_expected_command(self, run) -> None:  # type: ignore[no-untyped-def]
+    def test_set_runs_expected_command(self, run) -> None:  # type: ignore[no-untyped-def]
         run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="OK\n", stderr=""
         )
@@ -45,7 +45,7 @@ class DmsTests(unittest.TestCase):
             timeout=20,
         )
 
-    def test_get_reports_absent_error_and_timeout_as_unavailable(self) -> None:
+    def test_get_treats_process_failures_as_unavailable(self) -> None:
         failures = [
             FileNotFoundError("dms"),
             OSError("cannot execute"),
@@ -59,7 +59,7 @@ class DmsTests(unittest.TestCase):
             ):
                 dms.get_wallpaper()
 
-    def test_get_rejects_unsuccessful_or_incompatible_results(self) -> None:
+    def test_get_rejects_failed_or_incompatible_responses(self) -> None:
         results = [
             subprocess.CompletedProcess([], 1, stdout="", stderr="failed"),
             subprocess.CompletedProcess([], 0, stdout="", stderr=""),
@@ -73,7 +73,7 @@ class DmsTests(unittest.TestCase):
             ):
                 dms.get_wallpaper()
 
-    def test_set_reports_absence_os_error_and_timeout(self) -> None:
+    def test_set_reports_process_failures(self) -> None:
         failures = [
             FileNotFoundError("dms"),
             OSError("cannot execute"),
@@ -87,7 +87,7 @@ class DmsTests(unittest.TestCase):
             ):
                 dms.set_wallpaper(Path("selected.png"))
 
-    def test_set_rejects_command_error(self) -> None:
+    def test_set_rejects_failed_response(self) -> None:
         results = [
             subprocess.CompletedProcess([], 1, stdout="", stderr="failed"),
             subprocess.CompletedProcess([], 0, stdout="ERROR: unsupported", stderr=""),

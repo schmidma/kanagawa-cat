@@ -1,7 +1,7 @@
 [project]
 name = "kanagawa-cat"
 version = "0.1.0"
-description = "Weather-aware Kanagawa Cat wallpapers for DMS"
+description = "Weather-based Kanagawa Cat wallpaper selector for DMS"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

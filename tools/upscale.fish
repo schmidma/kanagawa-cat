@@ -14,17 +14,17 @@ set input $argv[1]
 set final $argv[2]
 
 if not test -f "$input"
-    echo "Error: input image does not exist: $input"
+    echo "Error: input image not found: $input"
     exit 1
 end
 
 if not command -q waifu2x-ncnn-vulkan
-    echo "Error: waifu2x-ncnn-vulkan not found in PATH"
+    echo "Error: waifu2x-ncnn-vulkan not found on PATH"
     exit 1
 end
 
 if not command -q magick
-    echo "Error: ImageMagick 'magick' not found in PATH"
+    echo "Error: ImageMagick 'magick' not found on PATH"
     exit 1
 end
 
@@ -36,9 +36,9 @@ set tmp "$out_dir/.$base.upscale.png"
 
 echo
 echo "Upscaling:"
-echo "  input:  $input"
-echo "  tmp:    $tmp"
-echo "  final:  $final"
+echo "  Input:     $input"
+echo "  Temporary: $tmp"
+echo "  Output:    $final"
 
 waifu2x-ncnn-vulkan \
     -i "$input" \

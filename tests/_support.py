@@ -1,4 +1,4 @@
-"""Shared test helpers and source-tree import bootstrap."""
+"""Shared test helpers and source-tree import setup."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def weather_payload(
     hourly: dict[str, list[object]] | None = None,
     **current_overrides: object,
 ) -> dict[str, Any]:
-    """Build a complete synthetic Open-Meteo-shaped payload."""
+    """Build a complete synthetic Open-Meteo payload."""
     current: dict[str, object] = {
         "time": current_time,
         "temperature_2m": 18.0,

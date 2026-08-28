@@ -1,8 +1,8 @@
 # Artwork
 
-The wallpapers were generated in ChatGPT using a shared art direction, then varied by weather, season, and time of day. Related variants used an existing result as a visual reference so that the recurring cat, veranda, and landscape remained part of the same visual world rather than becoming simple recolorings.
+The wallpapers were generated in ChatGPT from a shared art direction, with variations for weather, season, and time of day. Related images used existing results as visual references to keep recurring elements consistent without simply recoloring them; generation is not deterministic, and exact prompt wording varied.
 
-The following base prompt is representative. It describes the process without implying that image generation is deterministic or that every image used exactly the same wording.
+Representative base prompt:
 
 > Create a calm 16:9 desktop wallpaper in a polished digital illustration style, inspired by the Kanagawa color palette.
 >
@@ -20,4 +20,4 @@ The following base prompt is representative. It describes the process without im
 >
 > No text, no logos, no watermark, no UI elements, avoid clutter.
 
-Outputs were reviewed, selected, named, and prepared as 4K wallpapers. [`tools/upscale.fish`](tools/upscale.fish) records the optional upscaling and cropping workflow used while preparing images.
+Selected outputs were named and prepared as 4K wallpapers; [`tools/upscale.fish`](tools/upscale.fish) records the optional upscaling and cropping steps.
