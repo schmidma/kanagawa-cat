@@ -1,0 +1,15 @@
+[location]
+# Required for live weather. Add "latitude = NUMBER" and
+# "longitude = NUMBER" using decimal degrees. They are intentionally unset so
+# installation cannot use the wrong place. You may also add altitude in metres.
+
+[weather]
+# Treat rain within this trailing window as recent rain. The default is 3 hours.
+recent_rain_hours = 3.0
+
+# Optional path overrides for manual/non-installer use. CLI defaults follow
+# XDG_DATA_HOME and XDG_STATE_HOME. The source-installed systemd service passes
+# the fixed paths below explicitly, so this table does not override its paths.
+[paths]
+# wallpaper_dir = "~/.local/share/kanagawa-cat/wallpapers"
+# state_dir = "~/.local/state/kanagawa-cat"

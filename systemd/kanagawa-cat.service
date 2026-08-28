@@ -1,0 +1,6 @@
+[Unit]
+Description=Update the Kanagawa Cat wallpaper for current weather
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kanagawa-cat --config %h/.config/kanagawa-cat/config.toml --wallpaper-dir %h/.local/share/kanagawa-cat/wallpapers --state-dir %h/.local/state/kanagawa-cat

@@ -1,0 +1,245 @@
+"""Weather parsing and recent-rain behavior."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import timedelta
+
+from _support import weather_payload
+
+from kanagawa_cat.weather import parse_weather
+
+CURRENT_NUMERIC_FIELDS = (
+    "temperature_2m",
+    "relative_humidity_2m",
+    "precipitation",
+    "rain",
+    "showers",
+    "snowfall",
+    "weather_code",
+    "cloud_cover",
+    "wind_speed_10m",
+    "wind_gusts_10m",
+)
+
+
+class WeatherParsingTests(unittest.TestCase):
+    def test_local_timestamp_uses_location_offset(self) -> None:
+        parsed = parse_weather(
+            weather_payload(current_time="2026-01-15T07:45", utc_offset_seconds=19_800)
+        )
+
+        self.assertEqual(parsed.weather.timestamp.utcoffset(), timedelta(hours=5.5))
+        self.assertEqual(parsed.weather.timestamp.hour, 7)
+
+    def test_rain_and_showers_inside_trailing_window_are_recent(self) -> None:
+        for field in ("rain", "showers"):
+            with self.subTest(field=field):
+                hourly = {
+                    "time": [
+                        "2026-04-10T09:30",
+                        "2026-04-10T10:00",
+                        "2026-04-10T12:00",
+                    ],
+                    "weather_code": [0, 0, 0],
+                    "rain": [0.0, 0.0, 0.0],
+                    "showers": [0.0, 0.0, 0.0],
+                    "cloud_cover_low": [5.0, 5.0, 5.0],
+                    "visibility": [100000.0, 100000.0, 100000.0],
+                }
+                hourly[field][1] = 0.4
+                parsed = parse_weather(weather_payload(hourly=hourly), 3.0)
+                self.assertTrue(parsed.rain_recently)
+
+    def test_rainy_wmo_family_counts_without_reported_rain_amount(self) -> None:
+        hourly = {
+            "time": ["2026-04-10T09:30", "2026-04-10T11:00"],
+            "weather_code": [0, 95],
+            "rain": [0.0, 0.0],
+            "showers": [0.0, 0.0],
+            "cloud_cover_low": [5.0, 5.0],
+            "visibility": [100000.0, 100000.0],
+        }
+
+        self.assertTrue(
+            parse_weather(weather_payload(hourly=hourly), 3.0).rain_recently
+        )
+
+    def test_snow_only_generic_precipitation_is_not_recent_rain(self) -> None:
+        hourly = {
+            "time": ["2026-04-10T09:30", "2026-04-10T11:00"],
+            "weather_code": [0, 75],
+            "precipitation": [0.0, 2.0],
+            "rain": [0.0, 0.0],
+            "showers": [0.0, 0.0],
+            "snowfall": [0.0, 1.0],
+            "cloud_cover_low": [5.0, 5.0],
+            "visibility": [100000.0, 100000.0],
+        }
+
+        self.assertFalse(
+            parse_weather(weather_payload(hourly=hourly), 3.0).rain_recently
+        )
+
+    def test_rain_outside_trailing_window_is_ignored(self) -> None:
+        hourly = {
+            "time": ["2026-04-10T09:29", "2026-04-10T12:31"],
+            "weather_code": [63, 63],
+            "rain": [1.0, 1.0],
+            "showers": [0.0, 0.0],
+            "cloud_cover_low": [5.0, 5.0],
+            "visibility": [100000.0, 100000.0],
+        }
+
+        self.assertFalse(
+            parse_weather(weather_payload(hourly=hourly), 3.0).rain_recently
+        )
+
+    def test_recent_rain_window_requires_history_through_its_start(self) -> None:
+        payload = weather_payload(
+            hourly={
+                "time": ["2026-04-10T12:30"],
+                "weather_code": [0],
+                "rain": [0.0],
+                "showers": [0.0],
+                "cloud_cover_low": [5.0],
+                "visibility": [100000.0],
+            }
+        )
+
+        with self.assertRaisesRegex(ValueError, "does not cover.*09:30"):
+            parse_weather(payload, 3.0)
+
+    def test_hourly_times_are_strict_and_report_the_bad_index(self) -> None:
+        for invalid in (None, 123, "", "not-a-timestamp", "2026-04-10T10:00+02:00"):
+            with self.subTest(invalid=invalid):
+                payload = weather_payload()
+                payload["hourly"]["time"].insert(1, invalid)
+                with self.assertRaisesRegex(ValueError, r"hourly\.time\[1\]"):
+                    parse_weather(payload, 3.0)
+
+    def test_timestamp_at_window_boundary_provides_valid_coverage(self) -> None:
+        hourly = {
+            "time": ["2026-04-10T09:30", "2026-04-10T12:30"],
+            "weather_code": [0, 0],
+            "rain": [0.0, 0.0],
+            "showers": [0.0, 0.0],
+            "cloud_cover_low": [5.0, 5.0],
+            "visibility": [100000.0, 100000.0],
+            "temperature_2m": [None, "unrelated malformed forecast value"],
+        }
+
+        self.assertFalse(
+            parse_weather(weather_payload(hourly=hourly), 3.0).rain_recently
+        )
+
+    def test_zero_hour_window_needs_no_history_or_hourly_rain_fields(self) -> None:
+        hourly = {
+            "time": ["2026-04-10T12:30"],
+            "cloud_cover_low": [5.0],
+            "visibility": [100000.0],
+        }
+
+        parsed = parse_weather(weather_payload(hourly=hourly), 0.0)
+
+        self.assertFalse(parsed.rain_recently)
+        self.assertEqual(parsed.weather.low_cloud, 5.0)
+        self.assertEqual(parsed.weather.visibility_m, 100000.0)
+
+    def test_malformed_required_current_data_fails(self) -> None:
+        malformed_payloads = [
+            {},
+            {"current": []},
+            {"current": {}},
+            {"current": {"time": "not-a-timestamp"}},
+            {"current": {"time": "2026-04-10T12:30", "is_day": 1}},
+        ]
+        for payload in malformed_payloads:
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises((TypeError, ValueError)),
+            ):
+                parse_weather(payload)
+
+    def test_every_selection_current_number_is_required(self) -> None:
+        for field in CURRENT_NUMERIC_FIELDS:
+            with self.subTest(field=field):
+                payload = weather_payload()
+                del payload["current"][field]
+                with self.assertRaises(ValueError):
+                    parse_weather(payload)
+
+    def test_current_numbers_reject_booleans_and_nonfinite_values(self) -> None:
+        for field in CURRENT_NUMERIC_FIELDS:
+            for invalid in (True, float("nan"), float("inf"), "not-a-number"):
+                with (
+                    self.subTest(field=field, invalid=invalid),
+                    self.assertRaises(ValueError),
+                ):
+                    parse_weather(weather_payload(**{field: invalid}))
+
+    def test_weather_code_must_be_integral_but_unknown_integers_are_valid(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_weather(weather_payload(weather_code=2.5))
+
+        parsed = parse_weather(weather_payload(weather_code=123))
+        self.assertEqual(parsed.weather.raw_code, 123)
+        self.assertEqual(parsed.weather.family, "unknown")
+
+    def test_is_day_is_optional_but_invalid_present_values_fail(self) -> None:
+        payload = weather_payload()
+        del payload["current"]["is_day"]
+        self.assertIsNone(parse_weather(payload).weather.is_day)
+
+        for invalid in (None, 2, float("nan"), "day"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_weather(weather_payload(is_day=invalid))
+
+    def test_matching_hourly_record_is_required(self) -> None:
+        payload = weather_payload(
+            hourly={
+                "time": ["2026-04-10T06:00"],
+                "weather_code": [0],
+                "rain": [0.0],
+                "showers": [0.0],
+                "cloud_cover_low": [5.0],
+                "visibility": [100000.0],
+            }
+        )
+        with self.assertRaises(ValueError):
+            parse_weather(payload)
+
+    def test_matching_hourly_cloud_and_visibility_must_be_valid(self) -> None:
+        missing = object()
+        for field in ("cloud_cover_low", "visibility"):
+            for invalid in (missing, None, True, float("inf"), "invalid"):
+                with self.subTest(field=field, invalid=invalid):
+                    hourly = weather_payload()["hourly"]
+                    if invalid is missing:
+                        del hourly[field]
+                    else:
+                        hourly[field] = [invalid]
+                    with self.assertRaises(ValueError):
+                        parse_weather(weather_payload(hourly=hourly))
+
+    def test_recent_rain_fields_are_required_for_each_in_window_hour(self) -> None:
+        missing = object()
+        for field in ("weather_code", "rain", "showers"):
+            for invalid in (missing, None, True, float("nan"), "invalid"):
+                with self.subTest(field=field, invalid=invalid):
+                    hourly = weather_payload()["hourly"]
+                    if invalid is missing:
+                        del hourly[field]
+                    else:
+                        hourly[field] = [invalid]
+                    with self.assertRaises(ValueError):
+                        parse_weather(weather_payload(hourly=hourly), 3.0)
+
+        hourly = weather_payload()["hourly"]
+        hourly["weather_code"] = [2.5]
+        with self.assertRaises(ValueError):
+            parse_weather(weather_payload(hourly=hourly), 3.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

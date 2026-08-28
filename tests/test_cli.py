@@ -1,0 +1,259 @@
+"""CLI configuration and side-effect ordering tests."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from _support import PROJECT_ROOT
+
+from kanagawa_cat import cli, dms
+
+FIXTURE = PROJECT_ROOT / "tests/fixtures/clear-day.json"
+
+
+class ConfigTests(unittest.TestCase):
+    def test_toml_values_and_namespaced_environment_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config_path = root / "config.toml"
+            config_path.write_text(
+                """
+[location]
+latitude = 1.25
+longitude = 2.5
+altitude = 30
+[weather]
+recent_rain_hours = 4.5
+[paths]
+wallpaper_dir = "~/from-toml/wallpapers"
+state_dir = "~/from-toml/state"
+""",
+                encoding="utf-8",
+            )
+            args = cli.CliArgs(
+                dry_run=True,
+                json_file=None,
+                now=None,
+                config=config_path,
+                state_dir=None,
+                wallpaper_dir=None,
+            )
+            environment = {
+                "HOME": str(root),
+                "LATITUDE": "99",
+                "KANAGAWA_CAT_LATITUDE": "3.75",
+                "KANAGAWA_CAT_ALTITUDE": "40",
+                "KANAGAWA_CAT_RECENT_RAIN_HOURS": "6",
+                "KANAGAWA_CAT_WALLPAPER_DIR": str(root / "env-wallpapers"),
+                "KANAGAWA_CAT_STATE_DIR": str(root / "env-state"),
+                "KANAGAWA_CAT_OPEN_METEO_USER_AGENT": "test-agent",
+            }
+            with patch.dict(os.environ, environment, clear=True):
+                config = cli.load_config(args)
+
+        self.assertEqual(config.latitude, "3.75")
+        self.assertEqual(config.longitude, "2.5")
+        self.assertEqual(config.altitude, "40")
+        self.assertEqual(config.recent_rain_hours, 6.0)
+        self.assertEqual(config.wallpaper_dir, root / "env-wallpapers")
+        self.assertEqual(config.state_dir, root / "env-state")
+        self.assertEqual(config.user_agent, "test-agent")
+
+    def test_live_payload_requires_location(self) -> None:
+        config = cli.Config(
+            latitude=None,
+            longitude=None,
+            altitude=None,
+            recent_rain_hours=3.0,
+            wallpaper_dir=Path("wallpapers"),
+            state_dir=Path("state"),
+            user_agent="test",
+        )
+        args = cli.CliArgs(
+            dry_run=True,
+            json_file=None,
+            now=None,
+            config=None,
+            state_dir=None,
+            wallpaper_dir=None,
+        )
+
+        with (
+            self.assertRaises(ValueError),
+            patch("kanagawa_cat.cli.fetch_weather") as fetch,
+        ):
+            cli._load_payload(args, config)
+        fetch.assert_not_called()
+
+
+class CliExecutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.wallpapers = self.root / "wallpapers"
+        self.wallpapers.mkdir()
+        self.state = self.root / "state"
+        self.config = self.root / "config.toml"
+        self.config.write_text(
+            "[location]\nlatitude = 1\nlongitude = 2\n", encoding="utf-8"
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _main(self, arguments: list[str]) -> int:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            return cli.main(arguments)
+
+    def test_dry_run_fixture_makes_no_state_or_dms_writes(self) -> None:
+        (self.wallpapers / "pick.png").write_bytes(b"fixture")
+        arguments = [
+            "--dry-run",
+            "--json-file",
+            str(FIXTURE),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch("kanagawa_cat.cli._write_text_atomic") as write_state,
+            patch("kanagawa_cat.cli.dms.get_wallpaper") as get_wallpaper,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        self.assertFalse(self.state.exists())
+        write_state.assert_not_called()
+        get_wallpaper.assert_not_called()
+        set_wallpaper.assert_not_called()
+
+    def test_dms_unavailable_exits_before_live_weather_fetch(self) -> None:
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch(
+                "kanagawa_cat.cli.dms.get_wallpaper",
+                side_effect=dms.DmsUnavailable("unavailable"),
+            ),
+            patch("kanagawa_cat.cli.fetch_weather") as fetch,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        fetch.assert_not_called()
+        set_wallpaper.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_fresh_fetch_failure_is_nonzero_and_does_not_apply(self) -> None:
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=RuntimeError("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_incomplete_fresh_data_is_nonzero_and_does_not_apply(self) -> None:
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        incomplete = {"current": {"time": "2026-04-10T12:30", "is_day": 1}}
+        with (
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch("kanagawa_cat.cli.fetch_weather", return_value=incomplete),
+            patch("kanagawa_cat.cli.select_wallpaper") as select_wallpaper,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        select_wallpaper.assert_not_called()
+        set_wallpaper.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_selected_missing_asset_fails_without_applying(self) -> None:
+        arguments = [
+            "--dry-run",
+            "--json-file",
+            str(FIXTURE),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="missing.png"),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_already_selected_wallpaper_is_not_set_again(self) -> None:
+        selected_path = self.wallpapers / "pick.png"
+        selected_path.write_bytes(b"fixture")
+        arguments = [
+            "--json-file",
+            str(FIXTURE),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch(
+                "kanagawa_cat.cli.dms.get_wallpaper", return_value=str(selected_path)
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        set_wallpaper.assert_not_called()
+        self.assertEqual(
+            (self.state / "last-wallpaper").read_text(encoding="utf-8"),
+            f"{selected_path}\n",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

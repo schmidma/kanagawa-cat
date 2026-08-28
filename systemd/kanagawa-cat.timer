@@ -1,0 +1,12 @@
+[Unit]
+Description=Update the Kanagawa Cat wallpaper every 15 minutes
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Timer]
+OnActiveSec=2min
+OnUnitActiveSec=15min
+Unit=kanagawa-cat.service
+
+[Install]
+WantedBy=graphical-session.target

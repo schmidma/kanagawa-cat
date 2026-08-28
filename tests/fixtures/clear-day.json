@@ -1,0 +1,27 @@
+{
+  "utc_offset_seconds": 7200,
+  "current": {
+    "time": "2026-04-10T12:30",
+    "temperature_2m": 18.0,
+    "relative_humidity_2m": 55.0,
+    "is_day": 1,
+    "precipitation": 0.0,
+    "rain": 0.0,
+    "showers": 0.0,
+    "snowfall": 0.0,
+    "weather_code": 0,
+    "cloud_cover": 10.0,
+    "wind_speed_10m": 5.0,
+    "wind_gusts_10m": 8.0
+  },
+  "hourly": {
+    "time": ["2026-04-10T09:00", "2026-04-10T12:00"],
+    "weather_code": [0, 0],
+    "rain": [0.0, 0.0],
+    "showers": [0.0, 0.0],
+    "snowfall": [0.0, 0.0],
+    "precipitation": [0.0, 0.0],
+    "cloud_cover_low": [5.0, 5.0],
+    "visibility": [100000.0, 100000.0]
+  }
+}

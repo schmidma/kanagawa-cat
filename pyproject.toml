@@ -1,0 +1,32 @@
+[project]
+name = "kanagawa-cat"
+version = "0.1.0"
+description = "Weather-aware Kanagawa Cat wallpapers for DMS"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Maximilian Schmidt" }]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/schmidma/kanagawa-cat"
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.39,<2",
+    "ruff>=0.16,<1",
+]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "BLE", "SIM", "RUF"]
+
+[tool.basedpyright]
+include = ["src"]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
