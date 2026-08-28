@@ -5,9 +5,81 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from .weather import FOG_VISIBILITY_M, Weather
+from .weather import CLEAR_SKY_CONDITIONS, FOG_VISIBILITY_M, Weather, WeatherCondition
 
+SPRING_MONTHS: frozenset[int] = frozenset({3, 4, 5})
+SUMMER_MONTHS: frozenset[int] = frozenset({6, 7, 8})
+AUTUMN_MONTHS: frozenset[int] = frozenset({9, 10, 11})
+CHERRY_BLOSSOM_MONTHS: frozenset[int] = frozenset({3, 4})
+MORNING_HOURS = range(5, 10)
+LATE_AFTERNOON_HOURS = range(16, 20)
+DAY_END_HOUR_BY_MONTH: dict[int, int] = {
+    1: 17,
+    2: 18,
+    3: 19,
+    4: 20,
+    5: 21,
+    6: 22,
+    7: 22,
+    8: 21,
+    9: 20,
+    10: 18,
+    11: 17,
+    12: 17,
+}
+DUSK_START_OFFSET_HOURS = -1
+DUSK_END_OFFSET_HOURS = 2
+
+SUNBREAK_MAX_CLOUD_PERCENT = 85.0
+WARM_DAY_MIN_TEMPERATURE_C = 22.0
+WARM_NIGHT_MIN_TEMPERATURE_C = 16.0
+CRISP_CLEAR_MAX_CLOUD_PERCENT = 15.0
+GOLDEN_HOUR_MAX_CLOUD_PERCENT = 70.0
+SPRING_SKY_MAX_CLOUD_PERCENT = 55.0
+PARTLY_CLOUDY_MAX_CLOUD_PERCENT = 90.0
+PARTLY_CLOUDY_MAX_LOW_CLOUD_PERCENT = 70.0
+FIREFLY_MAX_CLOUD_PERCENT = 65.0
 MIST_VISIBILITY_M = 5000.0
+MIST_PROXY_LOW_CLOUD_PERCENT = 85.0
+MIST_PROXY_HUMIDITY_PERCENT = 92.0
+DRIZZLE_LOW_CLOUD_MIN_PERCENT = 75.0
+OVERCAST_FALLBACK_MIN_CLOUD_PERCENT = 80.0
+HEAVY_RAIN_MIN_MM = 1.8
+STRONG_RAIN_MIN_MM = 1.2
+STEADY_RAIN_MIN_MM = 0.8
+LIGHT_RAIN_MAX_MM = 0.4
+HEAVY_SNOW_MIN_CM = 0.8
+LIGHT_SNOW_MAX_CM = 0.2
+
+WMO_DENSE_DRIZZLE_CODE = 55
+WMO_SLIGHT_RAIN_CODE = 61
+WMO_MODERATE_RAIN_CODE = 63
+WMO_HEAVY_RAIN_CODE = 65
+WMO_SLIGHT_SNOW_CODE = 71
+WMO_HEAVY_SNOW_CODE = 75
+WMO_SLIGHT_HAIL_THUNDERSTORM_CODE = 96
+
+CLEAR_OR_MAINLY_CLEAR_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {WeatherCondition.CLEAR, WeatherCondition.MAINLY_CLEAR}
+)
+DENSE_FOG_OVERRIDE_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {
+        WeatherCondition.CLEAR,
+        WeatherCondition.MAINLY_CLEAR,
+        WeatherCondition.PARTLY_CLOUDY,
+        WeatherCondition.OVERCAST,
+        WeatherCondition.FOG,
+        WeatherCondition.UNKNOWN,
+    }
+)
+DUSK_RAIN_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {
+        WeatherCondition.DRIZZLE,
+        WeatherCondition.RAIN,
+        WeatherCondition.RAIN_SHOWERS,
+        WeatherCondition.VIOLENT_RAIN_SHOWERS,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,97 +111,106 @@ class SelectionContext:
 
     @property
     def is_spring(self) -> bool:
-        return 3 <= self.month <= 5
+        return self.month in SPRING_MONTHS
 
     @property
     def is_summer(self) -> bool:
-        return 6 <= self.month <= 8
+        return self.month in SUMMER_MONTHS
 
     @property
     def is_autumn(self) -> bool:
-        return 9 <= self.month <= 11
-
-    @property
-    def is_winter(self) -> bool:
-        return self.month == 12 or self.month <= 2
+        return self.month in AUTUMN_MONTHS
 
     @property
     def is_morning(self) -> bool:
-        return 5 <= self.hour < 10
+        return self.hour in MORNING_HOURS
 
     @property
     def is_late_afternoon(self) -> bool:
-        return 16 <= self.hour < 20
+        return self.hour in LATE_AFTERNOON_HOURS
 
     @property
     def is_dusk(self) -> bool:
-        end = day_end_hour(self.month)
-        return end - 1 <= self.hour < min(end + 2, 24)
+        end = DAY_END_HOUR_BY_MONTH[self.month]
+        return (
+            end + DUSK_START_OFFSET_HOURS
+            <= self.hour
+            < min(end + DUSK_END_OFFSET_HOURS, 24)
+        )
 
 
-def day_end_hour(month: int) -> int:
-    if month in (1, 11, 12):
-        return 17
-    if month in (2, 10):
-        return 18
-    if month == 3:
-        return 19
-    if month in (4, 9):
-        return 20
-    if month in (5, 8):
-        return 21
-    return 22
-
-
-def select_wallpaper(context: SelectionContext) -> str:
-    """Return the bundled wallpaper filename for these conditions."""
+def _select_dense_dry_fog_override(context: SelectionContext) -> str | None:
     weather = context.weather
-    family = weather.family
-
-    if (
+    if not (
         weather.visibility_m <= FOG_VISIBILITY_M
         and weather.is_dry
-        and family
-        in ("clear", "mainly_clear", "partly_cloudy", "overcast", "fog", "unknown")
+        and weather.condition in DENSE_FOG_OVERRIDE_CONDITIONS
     ):
-        if context.is_dusk:
-            return "foggy-dusk.png"
-        if weather.is_day:
-            return "dense-fog-day.png"
-        return "dense-fog-night.png"
+        return None
+    if context.is_dusk:
+        return "foggy-dusk.png"
+    if weather.is_day:
+        return "dense-fog-day.png"
+    return "dense-fog-night.png"
 
+
+def _select_post_rain_sunbreak(context: SelectionContext) -> str | None:
+    weather = context.weather
     if (
         weather.is_day
         and weather.rain_recently
         and weather.is_dry
-        and weather.is_clearish_family
-        and weather.cloud <= 85
+        and weather.is_clear_sky_condition
+        and weather.cloud <= SUNBREAK_MAX_CLOUD_PERCENT
     ):
         return "sunbreak-after-rain.png"
+    return None
 
-    if context.is_dusk:
-        if family == "fog" or (
-            weather.visibility_m <= FOG_VISIBILITY_M and weather.is_dry
-        ):
-            return "foggy-dusk.png"
-        if family == "overcast":
-            return "cloudy-dusk.png"
-        if family in ("drizzle", "rain", "rain_showers", "violent_rain_showers"):
-            return "rainy-dusk.png"
-        if family in ("clear", "mainly_clear", "partly_cloudy"):
-            return "warm-dusk.png"
 
-    if weather.is_day:
+def _select_dusk(context: SelectionContext) -> str | None:
+    if not context.is_dusk:
+        return None
+    weather = context.weather
+    condition = weather.condition
+    if condition is WeatherCondition.FOG or (
+        weather.visibility_m <= FOG_VISIBILITY_M and weather.is_dry
+    ):
+        return "foggy-dusk.png"
+    if condition is WeatherCondition.OVERCAST:
+        return "cloudy-dusk.png"
+    if condition in DUSK_RAIN_CONDITIONS:
+        return "rainy-dusk.png"
+    if condition in CLEAR_SKY_CONDITIONS:
+        return "warm-dusk.png"
+    return None
+
+
+def select_wallpaper(context: SelectionContext) -> str:
+    """Return the bundled wallpaper filename for these conditions."""
+    dense_fog_pick = _select_dense_dry_fog_override(context)
+    if dense_fog_pick is not None:
+        return dense_fog_pick
+
+    sunbreak_pick = _select_post_rain_sunbreak(context)
+    if sunbreak_pick is not None:
+        return sunbreak_pick
+
+    dusk_pick = _select_dusk(context)
+    if dusk_pick is not None:
+        return dusk_pick
+
+    if context.weather.is_day:
         return _select_day(context)
     return _select_night(context)
 
 
 def _select_day(context: SelectionContext) -> str:
     weather = context.weather
-    family = weather.family
+    condition = weather.condition
     code = weather.raw_code
 
-    if family in ("clear", "mainly_clear"):
+    # Clear and cloudy skies.
+    if condition in CLEAR_OR_MAINLY_CLEAR_CONDITIONS:
         if weather.is_strong_wind:
             return "windy-clear-day.png"
         if context.is_morning:
@@ -140,40 +221,50 @@ def _select_day(context: SelectionContext) -> str:
             if context.is_autumn:
                 return "maple-golden-hour.png"
             return "golden-afternoon.png"
-        if weather.use_snowy_scene:
+        if weather.is_snow_scene_temperature:
             return "snowy-clear-day.png"
         if context.is_spring:
-            if context.month == 3 or context.month == 4:
+            if context.month in CHERRY_BLOSSOM_MONTHS:
                 if context.doy % 2 == 0:
                     return "cherry-blossom-clear-day.png"
                 return "bright-blossom-day.png"
             return "clear-green-day.png"
-        if context.is_summer and weather.temp >= 22:
+        if context.is_summer and weather.temp >= WARM_DAY_MIN_TEMPERATURE_C:
             return "sunny-warm-day.png"
-        if family == "clear" and weather.cloud <= 15:
+        if (
+            condition is WeatherCondition.CLEAR
+            and weather.cloud <= CRISP_CLEAR_MAX_CLOUD_PERCENT
+        ):
             return "crisp-clear-day.png"
         return "bright-clear-day.png"
 
-    if family == "partly_cloudy":
-        if context.is_late_afternoon and weather.cloud <= 70:
+    if condition is WeatherCondition.PARTLY_CLOUDY:
+        if context.is_late_afternoon and weather.cloud <= GOLDEN_HOUR_MAX_CLOUD_PERCENT:
             if context.is_autumn:
                 return "maple-golden-hour.png"
             return "golden-afternoon.png"
-        if context.is_spring and weather.cloud <= 55:
+        if context.is_spring and weather.cloud <= SPRING_SKY_MAX_CLOUD_PERCENT:
             return "clear-green-day.png"
-        if weather.cloud <= 90 and weather.low_cloud <= 70:
+        if (
+            weather.cloud <= PARTLY_CLOUDY_MAX_CLOUD_PERCENT
+            and weather.low_cloud <= PARTLY_CLOUDY_MAX_LOW_CLOUD_PERCENT
+        ):
             return "sunny-partly-cloudy-day.png"
         return "cloudy-overcast-day.png"
 
-    if family == "overcast":
+    if condition is WeatherCondition.OVERCAST:
         if context.is_morning and (
             weather.visibility_m <= MIST_VISIBILITY_M
-            or (weather.low_cloud >= 85 and weather.humidity >= 92)
+            or (
+                weather.low_cloud >= MIST_PROXY_LOW_CLOUD_PERCENT
+                and weather.humidity >= MIST_PROXY_HUMIDITY_PERCENT
+            )
         ):
             return "pale-misty-morning.png"
         return "cloudy-overcast-day.png"
 
-    if family == "fog":
+    # Visibility-specific conditions.
+    if condition is WeatherCondition.FOG:
         if (
             context.is_morning
             and FOG_VISIBILITY_M < weather.visibility_m <= MIST_VISIBILITY_M
@@ -181,64 +272,74 @@ def _select_day(context: SelectionContext) -> str:
             return "pale-misty-morning.png"
         return "dense-fog-day.png"
 
-    if family == "rime_fog":
+    if condition is WeatherCondition.RIME_FOG:
         return "rime-freezing-fog-day.png"
 
-    if family == "drizzle":
-        if code == 55 or weather.low_cloud >= 75:
+    # Rain and drizzle.
+    if condition is WeatherCondition.DRIZZLE:
+        if (
+            code == WMO_DENSE_DRIZZLE_CODE
+            or weather.low_cloud >= DRIZZLE_LOW_CLOUD_MIN_PERCENT
+        ):
             return "low-clouds-drizzle-day.png"
         return "broken-clouds-drizzle-day.png"
 
-    if family == "freezing_drizzle":
+    if condition is WeatherCondition.FREEZING_DRIZZLE:
         return "freezing-drizzle-day.png"
 
-    if family == "rain":
-        if code == 65 or weather.precip >= 1.8:
+    if condition is WeatherCondition.RAIN:
+        if code == WMO_HEAVY_RAIN_CODE or weather.precip >= HEAVY_RAIN_MIN_MM:
             return "heavy-rain-day.png"
-        if weather.precip >= 1.2:
+        if weather.precip >= STRONG_RAIN_MIN_MM:
             return "strong-rain-day.png"
-        if code == 63 or weather.precip >= 0.8:
+        if code == WMO_MODERATE_RAIN_CODE or weather.precip >= STEADY_RAIN_MIN_MM:
             return "steady-rain-day.png"
         return "light-rain-overcast-day.png"
 
-    if family == "freezing_rain":
+    if condition is WeatherCondition.FREEZING_RAIN:
         return "icy-rain-overcast-day.png"
 
-    if family == "rain_showers":
+    if condition is WeatherCondition.RAIN_SHOWERS:
         return "rain-shower-day.png"
 
-    if family == "violent_rain_showers":
+    if condition is WeatherCondition.VIOLENT_RAIN_SHOWERS:
         return "violent-rain-shower-day.png"
 
-    if family == "thunderstorm":
+    # Snow and storms.
+    if condition is WeatherCondition.THUNDERSTORM:
         return "thunderstorm-day.png"
 
-    if family == "thunderstorm_with_hail":
-        if code == 96:
+    if condition is WeatherCondition.THUNDERSTORM_WITH_HAIL:
+        if code == WMO_SLIGHT_HAIL_THUNDERSTORM_CODE:
             return "hail-day.png"
         return "thunderstorm-with-hail-day.png"
 
-    if family == "snow":
-        if code == 75 or weather.snowfall_cm >= 0.8:
+    if condition is WeatherCondition.SNOW:
+        if code == WMO_HEAVY_SNOW_CODE or weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
             return "heavy-snow-day.png"
-        if code == 71 or weather.snowfall_cm <= 0.2:
+        if code == WMO_SLIGHT_SNOW_CODE or weather.snowfall_cm <= LIGHT_SNOW_MAX_CM:
             return "light-snow-day.png"
         return "bright-snowfall-day.png"
 
-    if family == "snow_grains":
+    if condition is WeatherCondition.SNOW_GRAINS:
         return "snow-grains-day.png"
 
-    if family == "snow_showers":
+    if condition is WeatherCondition.SNOW_SHOWERS:
         return "snow-shower-day.png"
 
+    # Unknown-code fallbacks preserve measured-weather precedence.
     if weather.snowfall_cm > 0:
         return "light-snow-day.png"
-    if weather.precip > 1.8 or weather.rain > 1.8 or weather.showers > 1.8:
+    if (
+        weather.precip > HEAVY_RAIN_MIN_MM
+        or weather.rain > HEAVY_RAIN_MIN_MM
+        or weather.showers > HEAVY_RAIN_MIN_MM
+    ):
         return "heavy-rain-day.png"
-    if weather.precip > 0.8 or weather.rain > 0.8:
+    if weather.precip > STEADY_RAIN_MIN_MM or weather.rain > STEADY_RAIN_MIN_MM:
         return "steady-rain-day.png"
     if weather.has_active_precip:
-        if weather.low_cloud >= 75:
+        if weather.low_cloud >= DRIZZLE_LOW_CLOUD_MIN_PERCENT:
             return "low-clouds-drizzle-day.png"
         return "light-rain-overcast-day.png"
     if weather.is_foggy:
@@ -247,92 +348,105 @@ def _select_day(context: SelectionContext) -> str:
         return "dense-fog-day.png"
     if weather.visibility_m <= MIST_VISIBILITY_M and context.is_morning:
         return "pale-misty-morning.png"
-    if weather.cloud >= 80:
+    if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
         return "cloudy-overcast-day.png"
-    if weather.use_snowy_scene:
+    if weather.is_snow_scene_temperature:
         return "snowy-clear-day.png"
     return "bright-clear-day.png"
 
 
 def _select_night(context: SelectionContext) -> str:
     weather = context.weather
-    family = weather.family
+    condition = weather.condition
     code = weather.raw_code
 
-    if family in ("clear", "mainly_clear"):
-        if weather.use_snowy_scene:
+    # Clear and cloudy skies.
+    if condition in CLEAR_OR_MAINLY_CLEAR_CONDITIONS:
+        if weather.is_snow_scene_temperature:
             return "snowy-clear-night.png"
-        if context.is_summer and weather.temp >= 16:
+        if context.is_summer and weather.temp >= WARM_NIGHT_MIN_TEMPERATURE_C:
             return "fireflies-night.png"
         if context.is_autumn:
             return "full-moon-night.png"
         return "clear-crescent-night.png"
 
-    if family == "partly_cloudy":
-        if weather.use_snowy_scene:
+    if condition is WeatherCondition.PARTLY_CLOUDY:
+        if weather.is_snow_scene_temperature:
             return "snowy-clear-night.png"
-        if context.is_summer and weather.temp >= 16 and weather.cloud <= 65:
+        if (
+            context.is_summer
+            and weather.temp >= WARM_NIGHT_MIN_TEMPERATURE_C
+            and weather.cloud <= FIREFLY_MAX_CLOUD_PERCENT
+        ):
             return "fireflies-night.png"
         return "partly-cloudy-night.png"
 
-    if family == "overcast":
+    if condition is WeatherCondition.OVERCAST:
         return "dark-cloudy-night.png"
 
-    if family == "fog":
+    # Visibility-specific conditions.
+    if condition is WeatherCondition.FOG:
         return "dense-fog-night.png"
 
-    if family == "rime_fog":
+    if condition is WeatherCondition.RIME_FOG:
         return "rime-freezing-fog-night.png"
 
-    if family == "drizzle":
+    # Rain and drizzle.
+    if condition is WeatherCondition.DRIZZLE:
         return "drizzle-night.png"
 
-    if family == "freezing_drizzle":
+    if condition is WeatherCondition.FREEZING_DRIZZLE:
         return "freezing-drizzle-night.png"
 
-    if family == "rain":
-        if code == 65 or weather.precip >= 1.8:
+    if condition is WeatherCondition.RAIN:
+        if code == WMO_HEAVY_RAIN_CODE or weather.precip >= HEAVY_RAIN_MIN_MM:
             return "heavy-rain-night.png"
-        if code == 61 or weather.precip <= 0.4:
+        if code == WMO_SLIGHT_RAIN_CODE or weather.precip <= LIGHT_RAIN_MAX_MM:
             return "light-rain-night.png"
         return "rainy-night.png"
 
-    if family == "freezing_rain":
+    if condition is WeatherCondition.FREEZING_RAIN:
         return "freezing-rain-night.png"
 
-    if family == "rain_showers":
+    if condition is WeatherCondition.RAIN_SHOWERS:
         return "rain-shower-night.png"
 
-    if family == "violent_rain_showers":
+    if condition is WeatherCondition.VIOLENT_RAIN_SHOWERS:
         return "violent-rain-shower-night.png"
 
-    if family == "thunderstorm":
+    # Snow and storms.
+    if condition is WeatherCondition.THUNDERSTORM:
         return "thunderstorm-night.png"
 
-    if family == "thunderstorm_with_hail":
+    if condition is WeatherCondition.THUNDERSTORM_WITH_HAIL:
         return "hail-night.png"
 
-    if family == "snow":
-        if code == 75 or weather.snowfall_cm >= 0.8:
+    if condition is WeatherCondition.SNOW:
+        if code == WMO_HEAVY_SNOW_CODE or weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
             return "heavy-snow-night.png"
         return "snowing-night.png"
 
-    if family == "snow_grains":
+    if condition is WeatherCondition.SNOW_GRAINS:
         return "snow-grains-night.png"
 
-    if family == "snow_showers":
+    if condition is WeatherCondition.SNOW_SHOWERS:
         return "snow-shower-night.png"
 
+    # Unknown-code fallbacks preserve measured-weather precedence.
     if weather.snowfall_cm > 0:
         return "snowing-night.png"
-    if weather.precip > 1.8 or weather.rain > 1.8 or weather.showers > 1.8:
+    if (
+        weather.precip > HEAVY_RAIN_MIN_MM
+        or weather.rain > HEAVY_RAIN_MIN_MM
+        or weather.showers > HEAVY_RAIN_MIN_MM
+    ):
         return "heavy-rain-night.png"
     if weather.has_active_precip:
         return "rainy-night.png"
     if weather.is_foggy:
         return "dense-fog-night.png"
-    if weather.cloud >= 80:
+    if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
         return "dark-cloudy-night.png"
-    if weather.use_snowy_scene:
+    if weather.is_snow_scene_temperature:
         return "snowy-clear-night.png"
     return "clear-crescent-night.png"

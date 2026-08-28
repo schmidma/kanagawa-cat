@@ -12,7 +12,7 @@ from datetime import datetime
 from _support import PROJECT_ROOT
 
 from kanagawa_cat.selection import SelectionContext, select_wallpaper
-from kanagawa_cat.weather import Weather, weather_code_family
+from kanagawa_cat.weather import Weather, weather_code_condition
 
 WALLPAPER_DIR = PROJECT_ROOT / "wallpapers"
 SELECTION_SOURCE = PROJECT_ROOT / "src/kanagawa_cat/selection.py"
@@ -39,7 +39,7 @@ def make_weather(
     return Weather(
         timestamp=timestamp or datetime.fromisoformat("2026-04-10T12:00+09:00"),
         raw_code=code,
-        family=weather_code_family(code),
+        condition=weather_code_condition(code),
         is_day=is_day,
         temp=temp,
         cloud=cloud,
@@ -66,7 +66,7 @@ def referenced_png_literals() -> set[str]:
         node
         for node in tree.body
         if isinstance(node, ast.FunctionDef)
-        and node.name in ("select_wallpaper", "_select_day", "_select_night")
+        and (node.name == "select_wallpaper" or node.name.startswith("_select_"))
     )
     return {
         child.value
@@ -178,6 +178,109 @@ class SelectionTests(unittest.TestCase):
         for label, weather, expected in cases:
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
+
+    def test_sunbreak_and_snow_scene_temperature_boundaries(self) -> None:
+        summer_noon = datetime.fromisoformat("2026-06-10T12:00+09:00")
+        winter_noon = datetime.fromisoformat("2026-01-10T12:00+09:00")
+
+        self.assertEqual(
+            pick(
+                make_weather(
+                    timestamp=summer_noon,
+                    code=1,
+                    cloud=85.0,
+                    rain_recently=True,
+                )
+            ),
+            "sunbreak-after-rain.png",
+        )
+        self.assertEqual(
+            pick(
+                make_weather(
+                    timestamp=summer_noon,
+                    code=1,
+                    cloud=85.01,
+                    rain_recently=True,
+                )
+            ),
+            "bright-clear-day.png",
+        )
+        self.assertEqual(
+            pick(make_weather(timestamp=winter_noon, temp=2.0)),
+            "snowy-clear-day.png",
+        )
+        self.assertEqual(
+            pick(make_weather(timestamp=winter_noon, temp=2.01)),
+            "crisp-clear-day.png",
+        )
+
+    def test_mist_drizzle_and_firefly_proxy_boundaries(self) -> None:
+        morning = datetime.fromisoformat("2026-06-10T08:00+09:00")
+        night = datetime.fromisoformat("2026-07-10T01:00+09:00")
+        cases = [
+            (
+                make_weather(timestamp=morning, code=3, low_cloud=85.0, humidity=92.0),
+                "pale-misty-morning.png",
+            ),
+            (
+                make_weather(timestamp=morning, code=3, low_cloud=84.99, humidity=92.0),
+                "cloudy-overcast-day.png",
+            ),
+            (make_weather(code=51, low_cloud=75.0), "low-clouds-drizzle-day.png"),
+            (
+                make_weather(code=51, low_cloud=74.99),
+                "broken-clouds-drizzle-day.png",
+            ),
+            (
+                make_weather(
+                    timestamp=night,
+                    code=2,
+                    is_day=False,
+                    temp=16.0,
+                    cloud=65.0,
+                ),
+                "fireflies-night.png",
+            ),
+            (
+                make_weather(
+                    timestamp=night,
+                    code=2,
+                    is_day=False,
+                    temp=16.0,
+                    cloud=65.01,
+                ),
+                "partly-cloudy-night.png",
+            ),
+        ]
+
+        for weather, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(pick(weather), expected)
+
+    def test_rain_and_snow_intensity_boundaries_preserve_operators(self) -> None:
+        cases = [
+            (make_weather(code=61, precip=1.8), "heavy-rain-day.png"),
+            (make_weather(code=123, precip=1.8), "steady-rain-day.png"),
+            (make_weather(code=123, precip=1.81), "heavy-rain-day.png"),
+            (make_weather(code=73, snowfall_cm=0.8), "heavy-snow-day.png"),
+            (make_weather(code=73, snowfall_cm=0.2), "light-snow-day.png"),
+            (make_weather(code=73, snowfall_cm=0.21), "bright-snowfall-day.png"),
+        ]
+
+        for weather, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(pick(weather), expected)
+
+    def test_month_day_end_hours_define_exact_dusk_window(self) -> None:
+        expected_day_ends = [17, 18, 19, 20, 21, 22, 22, 21, 20, 18, 17, 17]
+        for month, end in enumerate(expected_day_ends, start=1):
+            for hour, expected in ((end - 2, False), (end - 1, True), (end + 1, True)):
+                with self.subTest(month=month, hour=hour):
+                    timestamp = datetime(2026, month, 10, hour)
+                    context = SelectionContext.from_weather(
+                        make_weather(timestamp=timestamp)
+                    )
+                    self.assertIs(context.is_dusk, expected)
 
     def test_context_uses_weather_location_time_and_explicit_override(self) -> None:
         weather = make_weather(

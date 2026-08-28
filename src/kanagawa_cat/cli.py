@@ -215,7 +215,7 @@ def print_diagnostics(weather: Weather, context: SelectionContext, pick: str) ->
     print(
         f"Selection time: month={context.month} hour={context.hour} day-of-year={context.doy}"
     )
-    print(f"WMO code / family: {raw_code} / {weather.family}")
+    print(f"WMO code / condition: {raw_code} / {weather.condition}")
     print(f"Daylight: {daylight}")
     print(f"Temperature: {weather.temp}°C")
     print(f"Cloud / low cloud: {weather.cloud}% / {weather.low_cloud}%")

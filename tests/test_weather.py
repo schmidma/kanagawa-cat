@@ -10,7 +10,13 @@ from urllib.error import URLError
 
 from _support import weather_payload
 
-from kanagawa_cat.weather import fetch_weather, parse_weather
+from kanagawa_cat.weather import (
+    WMO_CONDITION_BY_CODE,
+    WeatherCondition,
+    fetch_weather,
+    parse_weather,
+    weather_code_condition,
+)
 
 CURRENT_NUMERIC_FIELDS = (
     "temperature_2m",
@@ -27,6 +33,48 @@ CURRENT_NUMERIC_FIELDS = (
 
 
 class WeatherParsingTests(unittest.TestCase):
+    def test_every_recognized_wmo_code_maps_to_exact_condition(self) -> None:
+        expected = {
+            0: WeatherCondition.CLEAR,
+            1: WeatherCondition.MAINLY_CLEAR,
+            2: WeatherCondition.PARTLY_CLOUDY,
+            3: WeatherCondition.OVERCAST,
+            45: WeatherCondition.FOG,
+            48: WeatherCondition.RIME_FOG,
+            51: WeatherCondition.DRIZZLE,
+            53: WeatherCondition.DRIZZLE,
+            55: WeatherCondition.DRIZZLE,
+            56: WeatherCondition.FREEZING_DRIZZLE,
+            57: WeatherCondition.FREEZING_DRIZZLE,
+            61: WeatherCondition.RAIN,
+            63: WeatherCondition.RAIN,
+            65: WeatherCondition.RAIN,
+            66: WeatherCondition.FREEZING_RAIN,
+            67: WeatherCondition.FREEZING_RAIN,
+            71: WeatherCondition.SNOW,
+            73: WeatherCondition.SNOW,
+            75: WeatherCondition.SNOW,
+            77: WeatherCondition.SNOW_GRAINS,
+            80: WeatherCondition.RAIN_SHOWERS,
+            81: WeatherCondition.RAIN_SHOWERS,
+            82: WeatherCondition.VIOLENT_RAIN_SHOWERS,
+            85: WeatherCondition.SNOW_SHOWERS,
+            86: WeatherCondition.SNOW_SHOWERS,
+            95: WeatherCondition.THUNDERSTORM,
+            96: WeatherCondition.THUNDERSTORM_WITH_HAIL,
+            99: WeatherCondition.THUNDERSTORM_WITH_HAIL,
+        }
+
+        self.assertEqual(set(WMO_CONDITION_BY_CODE), set(expected))
+        for code, condition in expected.items():
+            with self.subTest(code=code):
+                self.assertIs(weather_code_condition(code), condition)
+
+    def test_unknown_wmo_codes_map_to_unknown_condition(self) -> None:
+        for code in (-1, 4, 44, 100, 123):
+            with self.subTest(code=code):
+                self.assertIs(weather_code_condition(code), WeatherCondition.UNKNOWN)
+
     def test_local_timestamp_uses_location_offset(self) -> None:
         weather = parse_weather(
             weather_payload(current_time="2026-01-15T07:45", utc_offset_seconds=19_800)
@@ -54,7 +102,7 @@ class WeatherParsingTests(unittest.TestCase):
                 weather = parse_weather(weather_payload(hourly=hourly), 3.0)
                 self.assertTrue(weather.rain_recently)
 
-    def test_rainy_wmo_family_counts_without_reported_rain_amount(self) -> None:
+    def test_rainy_wmo_condition_counts_without_reported_rain_amount(self) -> None:
         hourly = {
             "time": ["2026-04-10T09:30", "2026-04-10T11:00"],
             "weather_code": [0, 95],
@@ -187,7 +235,7 @@ class WeatherParsingTests(unittest.TestCase):
 
         weather = parse_weather(weather_payload(weather_code=123))
         self.assertEqual(weather.raw_code, 123)
-        self.assertEqual(weather.family, "unknown")
+        self.assertIs(weather.condition, WeatherCondition.UNKNOWN)
 
     def test_is_day_is_required_and_invalid_values_fail(self) -> None:
         payload = weather_payload()

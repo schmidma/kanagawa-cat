@@ -10,6 +10,7 @@ import tempfile
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlencode
@@ -53,26 +54,101 @@ RECENT_RAIN_PRECIP_MM = 0.1
 STRONG_WIND_KMH = 35.0
 STRONG_GUST_KMH = 55.0
 FOG_VISIBILITY_M = 1000.0
-CLEARISH_FAMILIES = ("clear", "mainly_clear", "partly_cloudy")
-RAIN_FAMILIES = (
-    "drizzle",
-    "freezing_drizzle",
-    "rain",
-    "freezing_rain",
-    "rain_showers",
-    "violent_rain_showers",
-    "thunderstorm",
-    "thunderstorm_with_hail",
-)
-SNOW_FAMILIES = ("snow", "snow_grains", "snow_showers")
+FOG_PROXY_LOW_CLOUD_PERCENT = 90.0
+FOG_PROXY_HUMIDITY_PERCENT = 92.0
+SNOW_SCENE_MAX_TEMPERATURE_C = 2.0
 HOURLY_MATCH_TOLERANCE_SECONDS = 90 * 60
+
+
+class WeatherCondition(StrEnum):
+    """Fine-grained weather conditions derived from Open-Meteo WMO codes."""
+
+    CLEAR = "clear"
+    MAINLY_CLEAR = "mainly_clear"
+    PARTLY_CLOUDY = "partly_cloudy"
+    OVERCAST = "overcast"
+    FOG = "fog"
+    RIME_FOG = "rime_fog"
+    DRIZZLE = "drizzle"
+    FREEZING_DRIZZLE = "freezing_drizzle"
+    RAIN = "rain"
+    FREEZING_RAIN = "freezing_rain"
+    SNOW = "snow"
+    SNOW_GRAINS = "snow_grains"
+    RAIN_SHOWERS = "rain_showers"
+    VIOLENT_RAIN_SHOWERS = "violent_rain_showers"
+    SNOW_SHOWERS = "snow_showers"
+    THUNDERSTORM = "thunderstorm"
+    THUNDERSTORM_WITH_HAIL = "thunderstorm_with_hail"
+    UNKNOWN = "unknown"
+
+
+WMO_CONDITION_BY_CODE: dict[int, WeatherCondition] = {
+    0: WeatherCondition.CLEAR,
+    1: WeatherCondition.MAINLY_CLEAR,
+    2: WeatherCondition.PARTLY_CLOUDY,
+    3: WeatherCondition.OVERCAST,
+    45: WeatherCondition.FOG,
+    48: WeatherCondition.RIME_FOG,
+    51: WeatherCondition.DRIZZLE,
+    53: WeatherCondition.DRIZZLE,
+    55: WeatherCondition.DRIZZLE,
+    56: WeatherCondition.FREEZING_DRIZZLE,
+    57: WeatherCondition.FREEZING_DRIZZLE,
+    61: WeatherCondition.RAIN,
+    63: WeatherCondition.RAIN,
+    65: WeatherCondition.RAIN,
+    66: WeatherCondition.FREEZING_RAIN,
+    67: WeatherCondition.FREEZING_RAIN,
+    71: WeatherCondition.SNOW,
+    73: WeatherCondition.SNOW,
+    75: WeatherCondition.SNOW,
+    77: WeatherCondition.SNOW_GRAINS,
+    80: WeatherCondition.RAIN_SHOWERS,
+    81: WeatherCondition.RAIN_SHOWERS,
+    82: WeatherCondition.VIOLENT_RAIN_SHOWERS,
+    85: WeatherCondition.SNOW_SHOWERS,
+    86: WeatherCondition.SNOW_SHOWERS,
+    95: WeatherCondition.THUNDERSTORM,
+    96: WeatherCondition.THUNDERSTORM_WITH_HAIL,
+    99: WeatherCondition.THUNDERSTORM_WITH_HAIL,
+}
+CLEAR_SKY_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {
+        WeatherCondition.CLEAR,
+        WeatherCondition.MAINLY_CLEAR,
+        WeatherCondition.PARTLY_CLOUDY,
+    }
+)
+RAIN_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {
+        WeatherCondition.DRIZZLE,
+        WeatherCondition.FREEZING_DRIZZLE,
+        WeatherCondition.RAIN,
+        WeatherCondition.FREEZING_RAIN,
+        WeatherCondition.RAIN_SHOWERS,
+        WeatherCondition.VIOLENT_RAIN_SHOWERS,
+        WeatherCondition.THUNDERSTORM,
+        WeatherCondition.THUNDERSTORM_WITH_HAIL,
+    }
+)
+SNOW_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {
+        WeatherCondition.SNOW,
+        WeatherCondition.SNOW_GRAINS,
+        WeatherCondition.SNOW_SHOWERS,
+    }
+)
+PRECIPITATION_CONDITIONS: frozenset[WeatherCondition] = (
+    RAIN_CONDITIONS | SNOW_CONDITIONS
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Weather:
     timestamp: datetime
     raw_code: int
-    family: str
+    condition: WeatherCondition
     is_day: bool
     temp: float
     cloud: float
@@ -88,16 +164,12 @@ class Weather:
     rain_recently: bool
 
     @property
-    def is_clearish_family(self) -> bool:
-        return self.family in CLEARISH_FAMILIES
+    def is_clear_sky_condition(self) -> bool:
+        return self.condition in CLEAR_SKY_CONDITIONS
 
     @property
-    def is_rain_family(self) -> bool:
-        return self.family in RAIN_FAMILIES
-
-    @property
-    def is_precip_family(self) -> bool:
-        return self.is_rain_family or self.family in SNOW_FAMILIES
+    def is_precipitation_condition(self) -> bool:
+        return self.condition in PRECIPITATION_CONDITIONS
 
     @property
     def has_active_precip(self) -> bool:
@@ -115,16 +187,17 @@ class Weather:
     @property
     def is_foggy(self) -> bool:
         return self.visibility_m <= FOG_VISIBILITY_M or (
-            self.low_cloud >= 90 and self.humidity >= 92
+            self.low_cloud >= FOG_PROXY_LOW_CLOUD_PERCENT
+            and self.humidity >= FOG_PROXY_HUMIDITY_PERCENT
         )
 
     @property
-    def use_snowy_scene(self) -> bool:
-        return self.temp <= 2
+    def is_snow_scene_temperature(self) -> bool:
+        return self.temp <= SNOW_SCENE_MAX_TEMPERATURE_C
 
     @property
     def is_dry(self) -> bool:
-        return not self.is_precip_family and not self.has_active_precip
+        return not self.is_precipitation_condition and not self.has_active_precip
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -216,42 +289,8 @@ def json_sequence_value(data: JsonObject, key: str, index: int) -> object | None
     return values[index]
 
 
-def weather_code_family(code: int) -> str:
-    if code == 0:
-        return "clear"
-    if code == 1:
-        return "mainly_clear"
-    if code == 2:
-        return "partly_cloudy"
-    if code == 3:
-        return "overcast"
-    if code == 45:
-        return "fog"
-    if code == 48:
-        return "rime_fog"
-    if code in (51, 53, 55):
-        return "drizzle"
-    if code in (56, 57):
-        return "freezing_drizzle"
-    if code in (61, 63, 65):
-        return "rain"
-    if code in (66, 67):
-        return "freezing_rain"
-    if code in (71, 73, 75):
-        return "snow"
-    if code == 77:
-        return "snow_grains"
-    if code in (80, 81):
-        return "rain_showers"
-    if code == 82:
-        return "violent_rain_showers"
-    if code in (85, 86):
-        return "snow_showers"
-    if code == 95:
-        return "thunderstorm"
-    if code in (96, 99):
-        return "thunderstorm_with_hail"
-    return "unknown"
+def weather_code_condition(code: int) -> WeatherCondition:
+    return WMO_CONDITION_BY_CODE.get(code, WeatherCondition.UNKNOWN)
 
 
 def parse_local_open_meteo_timestamp(value: str, utc_offset_seconds: int) -> datetime:
@@ -317,7 +356,7 @@ def _rain_in_hour(hourly: JsonObject, index: int) -> bool:
     rain = required_hourly_number(hourly, index, "rain")
     showers = required_hourly_number(hourly, index, "showers")
     return (
-        weather_code_family(code) in RAIN_FAMILIES
+        weather_code_condition(code) in RAIN_CONDITIONS
         or rain > RECENT_RAIN_PRECIP_MM
         or showers > RECENT_RAIN_PRECIP_MM
     )
@@ -372,7 +411,7 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Weathe
     weather = Weather(
         timestamp=timestamp,
         raw_code=raw_code,
-        family=weather_code_family(raw_code),
+        condition=weather_code_condition(raw_code),
         is_day=is_day,
         temp=required_number(current.get("temperature_2m"), "current.temperature_2m"),
         cloud=required_number(current.get("cloud_cover"), "current.cloud_cover"),
