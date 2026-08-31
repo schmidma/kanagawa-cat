@@ -1,3 +1,7 @@
+[wallpaper]
+# The installer sets this to "dms" or "gnome" for new configurations.
+backend = "dms"
+
 [location]
 # Set latitude and longitude in decimal degrees for live weather.
 # They are unset to prevent weather requests for the wrong location.

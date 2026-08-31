@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from _support import PROJECT_ROOT
 
-from kanagawa_cat import cli, dms
+from kanagawa_cat import cli, dms, gnome
 
 FIXTURE = PROJECT_ROOT / "tests/fixtures/clear-day.json"
 
@@ -24,6 +24,8 @@ class ConfigTests(unittest.TestCase):
             config_path = root / "config.toml"
             config_path.write_text(
                 """
+[wallpaper]
+backend = "gnome"
 [location]
 latitude = 1.25
 longitude = 2.5
@@ -47,6 +49,7 @@ state_dir = "~/from-toml/state"
             environment = {
                 "HOME": str(root),
                 "LATITUDE": "99",
+                "KANAGAWA_CAT_BACKEND": "dms",
                 "KANAGAWA_CAT_LATITUDE": "3.75",
                 "KANAGAWA_CAT_ALTITUDE": "40",
                 "KANAGAWA_CAT_RECENT_RAIN_HOURS": "6",
@@ -57,6 +60,7 @@ state_dir = "~/from-toml/state"
             with patch.dict(os.environ, environment, clear=True):
                 config = cli.load_config(args)
 
+        self.assertEqual(config.wallpaper_backend, "dms")
         self.assertEqual(config.latitude, "3.75")
         self.assertEqual(config.longitude, "2.5")
         self.assertEqual(config.altitude, "40")
@@ -65,8 +69,27 @@ state_dir = "~/from-toml/state"
         self.assertEqual(config.state_dir, root / "env-state")
         self.assertEqual(config.user_agent, "test-agent")
 
+    def test_invalid_backend_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config_path = Path(temporary) / "config.toml"
+            config_path.write_text(
+                '[wallpaper]\nbackend = "automatic"\n', encoding="utf-8"
+            )
+            args = cli.CliArgs(
+                dry_run=True,
+                json_file=None,
+                now=None,
+                config=config_path,
+                state_dir=None,
+                wallpaper_dir=None,
+            )
+
+            with self.assertRaisesRegex(ValueError, 'must be "dms" or "gnome"'):
+                cli.load_config(args)
+
     def test_live_payload_requires_location(self) -> None:
         config = cli.Config(
+            wallpaper_backend="dms",
             latitude=None,
             longitude=None,
             altitude=None,
@@ -127,6 +150,8 @@ class CliExecutionTests(unittest.TestCase):
             patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
             patch("kanagawa_cat.cli.dms.get_wallpaper") as get_wallpaper,
             patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+            patch("kanagawa_cat.cli.gnome.get_wallpaper") as get_gnome,
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_gnome,
         ):
             result = self._main(arguments)
 
@@ -134,6 +159,8 @@ class CliExecutionTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
         get_wallpaper.assert_not_called()
         set_wallpaper.assert_not_called()
+        get_gnome.assert_not_called()
+        set_gnome.assert_not_called()
 
     def test_dms_unavailable_exits_before_live_weather_fetch(self) -> None:
         arguments = [
@@ -151,6 +178,34 @@ class CliExecutionTests(unittest.TestCase):
             ),
             patch("kanagawa_cat.cli.fetch_weather") as fetch,
             patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        fetch.assert_not_called()
+        set_wallpaper.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_gnome_unavailable_exits_before_live_weather_fetch(self) -> None:
+        self.config.write_text(
+            '[wallpaper]\nbackend = "gnome"\n[location]\nlatitude = 1\nlongitude = 2\n',
+            encoding="utf-8",
+        )
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch(
+                "kanagawa_cat.cli.gnome.get_wallpaper",
+                side_effect=gnome.GnomeUnavailable("unavailable"),
+            ),
+            patch("kanagawa_cat.cli.fetch_weather") as fetch,
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_wallpaper,
         ):
             result = self._main(arguments)
 
@@ -222,6 +277,73 @@ class CliExecutionTests(unittest.TestCase):
             result = self._main(arguments)
 
         self.assertNotEqual(result, 0)
+        set_wallpaper.assert_not_called()
+        self.assertFalse(self.state.exists())
+
+    def test_gnome_applies_selected_wallpaper(self) -> None:
+        self.config.write_text(
+            '[wallpaper]\nbackend = "gnome"\n[location]\nlatitude = 1\nlongitude = 2\n',
+            encoding="utf-8",
+        )
+        selected_path = self.wallpapers / "pick.png"
+        selected_path.write_bytes(b"fixture")
+        previous = gnome.WallpaperState(
+            light=gnome.SettingValue(
+                "file:///old-light.png", "'file:///old-light.png'"
+            ),
+            dark=gnome.SettingValue("file:///old-dark.png", "'file:///old-dark.png'"),
+        )
+        arguments = [
+            "--json-file",
+            str(FIXTURE),
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch("kanagawa_cat.cli.gnome.get_wallpaper", return_value=previous),
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        set_wallpaper.assert_called_once_with(selected_path, previous)
+        self.assertFalse(self.state.exists())
+
+    def test_gnome_already_selected_wallpaper_is_not_set_again(self) -> None:
+        self.config.write_text(
+            '[wallpaper]\nbackend = "gnome"\n[location]\nlatitude = 1\nlongitude = 2\n',
+            encoding="utf-8",
+        )
+        selected_path = self.wallpapers / "pick.png"
+        selected_path.write_bytes(b"fixture")
+        uri = selected_path.resolve().as_uri()
+        current = gnome.WallpaperState(
+            light=gnome.SettingValue(uri, repr(uri)),
+            dark=gnome.SettingValue(uri, repr(uri)),
+        )
+        arguments = [
+            "--json-file",
+            str(FIXTURE),
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch("kanagawa_cat.cli.gnome.get_wallpaper", return_value=current),
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
         set_wallpaper.assert_not_called()
         self.assertFalse(self.state.exists())
 

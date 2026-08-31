@@ -10,9 +10,9 @@ import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
-from . import dms
+from . import dms, gnome
 from .selection import SelectionContext, select_wallpaper
 from .weather import (
     JsonObject,
@@ -25,10 +25,12 @@ from .weather import (
 
 DEFAULT_USER_AGENT = "kanagawa-cat/0.1.0 (+https://github.com/schmidma/kanagawa-cat)"
 CONFIG_SUBDIR = "kanagawa-cat"
+type WallpaperBackend = Literal["dms", "gnome"]
 
 
 @dataclass(frozen=True, slots=True)
 class Config:
+    wallpaper_backend: WallpaperBackend
     latitude: str | None
     longitude: str | None
     altitude: str | None
@@ -66,6 +68,15 @@ def _optional_scalar(value: object, label: str) -> str | None:
     if not text:
         raise ValueError(f"{label} must not be empty")
     return text
+
+
+def _backend_value(value: object, label: str) -> WallpaperBackend:
+    if not isinstance(value, str):
+        raise TypeError(f"{label} must be a string")
+    backend = value.strip()
+    if backend not in {"dms", "gnome"}:
+        raise ValueError(f'{label} must be "dms" or "gnome"')
+    return cast(WallpaperBackend, backend)
 
 
 def _path_value(value: object, label: str) -> Path | None:
@@ -121,6 +132,7 @@ def load_config(args: CliArgs) -> Config:
     config_root = _xdg_path("XDG_CONFIG_HOME", Path.home() / ".config")
     config_path = args.config or config_root / CONFIG_SUBDIR / "config.toml"
     data = _read_toml(config_path, required=args.config is not None)
+    wallpaper = _table(data, "wallpaper")
     location = _table(data, "location")
     weather = _table(data, "weather")
     paths = _table(data, "paths")
@@ -128,6 +140,9 @@ def load_config(args: CliArgs) -> Config:
     data_root = _xdg_path("XDG_DATA_HOME", Path.home() / ".local/share")
     state_root = _xdg_path("XDG_STATE_HOME", Path.home() / ".local/state")
 
+    wallpaper_backend = _backend_value(
+        wallpaper.get("backend", "dms"), "[wallpaper] backend"
+    )
     latitude = _optional_scalar(location.get("latitude"), "[location] latitude")
     longitude = _optional_scalar(location.get("longitude"), "[location] longitude")
     altitude = _optional_scalar(location.get("altitude"), "[location] altitude")
@@ -137,6 +152,9 @@ def load_config(args: CliArgs) -> Config:
     wallpaper_dir = _path_value(paths.get("wallpaper_dir"), "[paths] wallpaper_dir")
     state_dir = _path_value(paths.get("state_dir"), "[paths] state_dir")
 
+    env_backend = _env("KANAGAWA_CAT_BACKEND")
+    if env_backend is not None:
+        wallpaper_backend = _backend_value(env_backend, "KANAGAWA_CAT_BACKEND")
     latitude = _env("KANAGAWA_CAT_LATITUDE") or latitude
     longitude = _env("KANAGAWA_CAT_LONGITUDE") or longitude
     altitude = _env("KANAGAWA_CAT_ALTITUDE") or altitude
@@ -153,6 +171,7 @@ def load_config(args: CliArgs) -> Config:
         state_dir = Path(env_state).expanduser()
 
     return Config(
+        wallpaper_backend=wallpaper_backend,
         latitude=latitude,
         longitude=longitude,
         altitude=altitude,
@@ -259,11 +278,15 @@ def main(argv: list[str] | None = None) -> int:
         args = parse_args(argv)
         config = load_config(args)
 
-        current_wallpaper: str | None = None
+        current_dms: str | None = None
+        current_gnome: gnome.WallpaperState | None = None
         if not args.dry_run:
             try:
-                current_wallpaper = dms.get_wallpaper()
-            except dms.DmsUnavailable as exc:
+                if config.wallpaper_backend == "dms":
+                    current_dms = dms.get_wallpaper()
+                else:
+                    current_gnome = gnome.get_wallpaper()
+            except (dms.DmsUnavailable, gnome.GnomeUnavailable) as exc:
                 print(f"No wallpaper change: {exc}.")
                 return 0
 
@@ -281,12 +304,20 @@ def main(argv: list[str] | None = None) -> int:
             print("Dry run: wallpaper was not changed.")
             return 0
 
-        selected = str(selected_path)
-        if current_wallpaper == selected:
-            print("Wallpaper already selected; no DMS change needed.")
+        if config.wallpaper_backend == "dms":
+            if current_dms == str(selected_path):
+                print("Wallpaper already selected; no change needed.")
+            else:
+                dms.set_wallpaper(selected_path)
+                print("Wallpaper changed using DMS.")
         else:
-            dms.set_wallpaper(selected_path)
-            print("Wallpaper changed.")
+            if current_gnome is None:
+                raise RuntimeError("GNOME wallpaper state was not loaded")
+            if gnome.is_selected(current_gnome, selected_path):
+                print("Wallpaper already selected; no change needed.")
+            else:
+                gnome.set_wallpaper(selected_path, current_gnome)
+                print("Wallpaper changed using GNOME.")
         return 0
     except Exception as exc:  # noqa: BLE001 - CLI boundary reports operational errors
         print(f"kanagawa-cat: {exc}", file=sys.stderr)

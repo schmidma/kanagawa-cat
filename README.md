@@ -1,18 +1,27 @@
 # Kanagawa Cat
 
-Kanagawa Cat selects a 4K wallpaper based on the current weather, season, and time of day, then applies it through DankMaterialShell (DMS).
+Kanagawa Cat selects a 4K wallpaper based on the current weather, season, and time of day, then applies it through DankMaterialShell (DMS) or GNOME.
 
-This is an experimental Linux project. It currently targets DMS 1.5.3, systemd user services, and Northern Hemisphere seasons.
+This is an experimental Linux project. It currently targets DMS 1.5.3 or GNOME 42+, systemd user services, and Northern Hemisphere seasons.
 
 ## Setup
 
-You need Python 3.12 or newer, DMS, systemd, network access, and GNU coreutils/findutils.
+You need Python 3.12 or newer, systemd, network access, GNU coreutils, findutils, grep, sed, and either DMS or GNOME. The GNOME backend requires `gsettings` and the `picture-uri` and `picture-uri-dark` background settings.
 
 ```sh
 git clone --depth 1 https://github.com/schmidma/kanagawa-cat.git
 cd kanagawa-cat
 ./install.sh
 ```
+
+For a new configuration, the installer detects an active DMS or GNOME backend. It stops without installing if detection fails or is ambiguous. To select the backend explicitly, including when installing outside a graphical session, run one of:
+
+```sh
+KANAGAWA_CAT_BACKEND=dms ./install.sh
+KANAGAWA_CAT_BACKEND=gnome ./install.sh
+```
+
+Existing configuration is preserved and is never redetected during an update.
 
 Set your coordinates in `~/.config/kanagawa-cat/config.toml`, using [`config.example.toml`](config.example.toml) as reference:
 
@@ -34,7 +43,9 @@ Then enable automatic updates:
 systemctl --user enable --now kanagawa-cat.timer
 ```
 
-The timer runs every 15 minutes while the graphical session is active. If DMS or fresh weather data is unavailable, the current wallpaper is left unchanged.
+The timer runs every 15 minutes while the graphical session is active. If the configured wallpaper backend or fresh weather data is unavailable, the current wallpaper is left unchanged.
+
+On GNOME, Kanagawa Cat assigns the selected image to both the light and dark wallpaper settings. GNOME therefore keeps the same weather wallpaper when the appearance changes. Image placement and the lock-screen background are not modified.
 
 ## Usage
 
@@ -63,8 +74,22 @@ Selection uses local time at the configured location. Seasonal variants currentl
 
 ## Remove
 
+Disable automatic updates first:
+
 ```sh
 systemctl --user disable --now kanagawa-cat.timer
+```
+
+On GNOME, select another background before deleting the installed wallpapers, or reset both background settings to their defaults:
+
+```sh
+gsettings reset org.gnome.desktop.background picture-uri
+gsettings reset org.gnome.desktop.background picture-uri-dark
+```
+
+Then remove the installed files:
+
+```sh
 rm -f ~/.config/systemd/user/kanagawa-cat.service \
       ~/.config/systemd/user/kanagawa-cat.timer \
       ~/.local/bin/kanagawa-cat

@@ -8,6 +8,9 @@ fail() {
 
 [ -n "${HOME:-}" ] || fail 'HOME is not set'
 command -v python3 >/dev/null 2>&1 || fail 'python3 is required'
+command -v grep >/dev/null 2>&1 || fail 'grep is required'
+command -v sed >/dev/null 2>&1 || fail 'sed is required'
+command -v tr >/dev/null 2>&1 || fail 'tr is required'
 command -v sha256sum >/dev/null 2>&1 || fail 'sha256sum is required'
 python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 12))' ||
     fail 'Python 3.12 or newer is required'
@@ -39,6 +42,82 @@ wallpaper_dir=$wallpaper_parent/wallpapers
 app_config_dir=$HOME/.config/kanagawa-cat
 config_file=$app_config_dir/config.toml
 user_unit_dir=$HOME/.config/systemd/user
+
+has_gnome_requirements() {
+    command -v gsettings >/dev/null 2>&1 || return 1
+    keys=$(gsettings list-keys org.gnome.desktop.background 2>/dev/null) || return 1
+    printf '%s\n' "$keys" | grep -qx 'picture-uri' || return 1
+    printf '%s\n' "$keys" | grep -qx 'picture-uri-dark'
+}
+
+has_active_gnome_backend() {
+    has_gnome_requirements || return 1
+    for key in picture-uri picture-uri-dark; do
+        [ "$(gsettings writable org.gnome.desktop.background "$key" 2>/dev/null)" = true ] ||
+            return 1
+        gsettings get org.gnome.desktop.background "$key" >/dev/null 2>&1 || return 1
+    done
+}
+
+has_active_dms_backend() {
+    command -v dms >/dev/null 2>&1 || return 1
+    "$python_path" - <<'PY'
+import subprocess
+
+try:
+    result = subprocess.run(
+        ["dms", "ipc", "call", "wallpaper", "get"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=10,
+    )
+except (OSError, subprocess.TimeoutExpired):
+    raise SystemExit(1)
+current = result.stdout.strip()
+raise SystemExit(result.returncode != 0 or not current or current.startswith("ERROR:"))
+PY
+}
+
+new_config_backend=
+backend_source=
+if [ ! -e "$config_file" ] && [ ! -L "$config_file" ]; then
+    if [ -n "${KANAGAWA_CAT_BACKEND:-}" ]; then
+        case $KANAGAWA_CAT_BACKEND in
+            dms)
+                command -v dms >/dev/null 2>&1 ||
+                    fail 'KANAGAWA_CAT_BACKEND=dms requires the dms executable'
+                ;;
+            gnome)
+                has_gnome_requirements ||
+                    fail 'KANAGAWA_CAT_BACKEND=gnome requires gsettings with picture-uri and picture-uri-dark'
+                ;;
+            *) fail 'KANAGAWA_CAT_BACKEND must be "dms" or "gnome"' ;;
+        esac
+        new_config_backend=$KANAGAWA_CAT_BACKEND
+        backend_source='environment override'
+    else
+        gnome_detected=false
+        dms_detected=false
+        desktop=$(printf '%s' "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')
+        case :$desktop: in
+            *:gnome:*) has_active_gnome_backend && gnome_detected=true ;;
+        esac
+        has_active_dms_backend && dms_detected=true
+
+        if [ "$gnome_detected" = true ] && [ "$dms_detected" = true ]; then
+            fail 'both GNOME and DMS wallpaper backends were detected; rerun with KANAGAWA_CAT_BACKEND=gnome or KANAGAWA_CAT_BACKEND=dms'
+        elif [ "$gnome_detected" = true ]; then
+            new_config_backend=gnome
+            backend_source='GNOME session'
+        elif [ "$dms_detected" = true ]; then
+            new_config_backend=dms
+            backend_source='DMS IPC'
+        else
+            fail 'could not detect a wallpaper backend; rerun with KANAGAWA_CAT_BACKEND=gnome or KANAGAWA_CAT_BACKEND=dms'
+        fi
+    fi
+fi
 
 active_temp=
 stage_dir=
@@ -134,7 +213,17 @@ fi
 
 cp -- "$root_dir/systemd/kanagawa-cat.service" "$staged_service"
 cp -- "$root_dir/systemd/kanagawa-cat.timer" "$staged_timer"
-cp -- "$root_dir/config.example.toml" "$staged_config"
+if [ -n "$new_config_backend" ]; then
+    default_backend='backend = "dms"'
+    backend_matches=$(grep -cx "$default_backend" \
+        "$root_dir/config.example.toml" || true)
+    [ "$backend_matches" -eq 1 ] ||
+        fail 'config.example.toml must contain exactly one default backend'
+    sed "s/^backend = \"dms\"$/backend = \"$new_config_backend\"/" \
+        "$root_dir/config.example.toml" >"$staged_config"
+else
+    cp -- "$root_dir/config.example.toml" "$staged_config"
+fi
 [ -s "$staged_service" ] && [ -s "$staged_timer" ] ||
     fail 'staged systemd service or timer is empty'
 "$python_path" -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' \
@@ -191,6 +280,9 @@ fi
 
 printf '\nKanagawa Cat installed. Configuration %s: %s\n' \
     "$config_status" "$config_file"
+if [ "$config_status" = created ]; then
+    printf 'Wallpaper backend: %s (%s)\n' "$new_config_backend" "$backend_source"
+fi
 printf '%s\n' "$reload_status"
 printf '\nNext steps:\n'
 printf '  Configure: %s %s\n' "${EDITOR:-editor}" "$config_file"
