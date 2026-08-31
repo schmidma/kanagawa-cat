@@ -23,7 +23,6 @@ jobs:
           version: "0.12.5"
           python-version: "3.12"
           enable-cache: true
-          cache-python: true
 
       - name: Install development tools
         run: uv sync --locked
