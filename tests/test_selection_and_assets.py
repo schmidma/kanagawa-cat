@@ -179,32 +179,171 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
-    def test_sunbreak_and_snow_scene_temperature_boundaries(self) -> None:
-        summer_noon = datetime.fromisoformat("2026-06-10T12:00+09:00")
+    def test_post_rain_day_cloud_boundaries(self) -> None:
+        noon = datetime.fromisoformat("2026-06-10T12:00+09:00")
+        cases = [
+            (
+                "reported 86 percent cloud case",
+                make_weather(
+                    timestamp=noon,
+                    code=2,
+                    cloud=86.0,
+                    low_cloud=39.0,
+                    rain_recently=True,
+                ),
+                "sunbreak-after-rain.png",
+            ),
+            (
+                "partly cloudy bounds",
+                make_weather(
+                    timestamp=noon,
+                    code=2,
+                    cloud=90.0,
+                    low_cloud=70.0,
+                    rain_recently=True,
+                ),
+                "sunbreak-after-rain.png",
+            ),
+            (
+                "total cloud above bound",
+                make_weather(
+                    timestamp=noon,
+                    code=2,
+                    cloud=90.01,
+                    low_cloud=70.0,
+                    rain_recently=True,
+                ),
+                "wet-overcast-day.png",
+            ),
+            (
+                "low cloud above bound",
+                make_weather(
+                    timestamp=noon,
+                    code=2,
+                    cloud=90.0,
+                    low_cloud=70.01,
+                    rain_recently=True,
+                ),
+                "wet-overcast-day.png",
+            ),
+            (
+                "overcast condition",
+                make_weather(
+                    timestamp=noon,
+                    code=3,
+                    cloud=70.0,
+                    rain_recently=True,
+                ),
+                "wet-overcast-day.png",
+            ),
+            (
+                "unknown below fallback bound",
+                make_weather(
+                    timestamp=noon,
+                    code=123,
+                    cloud=79.99,
+                    rain_recently=True,
+                ),
+                "sunbreak-after-rain.png",
+            ),
+            (
+                "unknown ignores partly cloudy low-cloud bound",
+                make_weather(
+                    timestamp=noon,
+                    code=123,
+                    cloud=79.99,
+                    low_cloud=70.01,
+                    rain_recently=True,
+                ),
+                "sunbreak-after-rain.png",
+            ),
+            (
+                "unknown at fallback bound",
+                make_weather(
+                    timestamp=noon,
+                    code=123,
+                    cloud=80.0,
+                    rain_recently=True,
+                ),
+                "wet-overcast-day.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_post_rain_time_and_specific_weather_precedence(self) -> None:
+        dusk = datetime.fromisoformat("2026-04-10T19:00+09:00")
+        night = datetime.fromisoformat("2026-07-10T01:00+09:00")
+        cases = [
+            (
+                "dusk even when API reports night",
+                make_weather(
+                    timestamp=dusk,
+                    is_day=False,
+                    rain_recently=True,
+                ),
+                "wet-dusk.png",
+            ),
+            (
+                "clear night",
+                make_weather(
+                    timestamp=night,
+                    code=1,
+                    is_day=False,
+                    rain_recently=True,
+                ),
+                "wet-clear-night.png",
+            ),
+            (
+                "partly cloudy night",
+                make_weather(
+                    timestamp=night,
+                    code=2,
+                    is_day=False,
+                    rain_recently=True,
+                ),
+                "wet-cloudy-night.png",
+            ),
+            (
+                "overcast night",
+                make_weather(
+                    timestamp=night,
+                    code=3,
+                    is_day=False,
+                    rain_recently=True,
+                ),
+                "wet-cloudy-night.png",
+            ),
+            (
+                "dense fog remains specific",
+                make_weather(
+                    code=45,
+                    visibility_m=500.0,
+                    rain_recently=True,
+                ),
+                "dense-fog-day.png",
+            ),
+            (
+                "active rain remains specific",
+                make_weather(
+                    code=61,
+                    precip=0.2,
+                    rain=0.2,
+                    rain_recently=True,
+                ),
+                "light-rain-overcast-day.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_snow_scene_temperature_boundary(self) -> None:
         winter_noon = datetime.fromisoformat("2026-01-10T12:00+09:00")
 
-        self.assertEqual(
-            pick(
-                make_weather(
-                    timestamp=summer_noon,
-                    code=1,
-                    cloud=85.0,
-                    rain_recently=True,
-                )
-            ),
-            "sunbreak-after-rain.png",
-        )
-        self.assertEqual(
-            pick(
-                make_weather(
-                    timestamp=summer_noon,
-                    code=1,
-                    cloud=85.01,
-                    rain_recently=True,
-                )
-            ),
-            "bright-clear-day.png",
-        )
         self.assertEqual(
             pick(make_weather(timestamp=winter_noon, temp=2.0)),
             "snowy-clear-day.png",
@@ -343,7 +482,7 @@ class WallpaperAssetTests(unittest.TestCase):
         actual = {path.name for path in WALLPAPER_DIR.glob("*.png")}
         referenced = referenced_png_literals()
 
-        self.assertEqual(len(actual), 62)
+        self.assertEqual(len(actual), 66)
         self.assertEqual(referenced, actual)
 
     def test_checksum_manifest_has_exact_asset_set_and_hashes(self) -> None:

@@ -30,7 +30,6 @@ DAY_END_HOUR_BY_MONTH: dict[int, int] = {
 DUSK_START_OFFSET_HOURS = -1
 DUSK_END_OFFSET_HOURS = 2
 
-SUNBREAK_MAX_CLOUD_PERCENT = 85.0
 WARM_DAY_MIN_TEMPERATURE_C = 22.0
 WARM_NIGHT_MIN_TEMPERATURE_C = 16.0
 CRISP_CLEAR_MAX_CLOUD_PERCENT = 15.0
@@ -78,6 +77,15 @@ DUSK_RAIN_CONDITIONS: frozenset[WeatherCondition] = frozenset(
         WeatherCondition.RAIN,
         WeatherCondition.RAIN_SHOWERS,
         WeatherCondition.VIOLENT_RAIN_SHOWERS,
+    }
+)
+POST_RAIN_SKY_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+    {
+        WeatherCondition.CLEAR,
+        WeatherCondition.MAINLY_CLEAR,
+        WeatherCondition.PARTLY_CLOUDY,
+        WeatherCondition.OVERCAST,
+        WeatherCondition.UNKNOWN,
     }
 )
 
@@ -154,17 +162,40 @@ def _select_dense_dry_fog_override(context: SelectionContext) -> str | None:
     return "dense-fog-night.png"
 
 
-def _select_post_rain_sunbreak(context: SelectionContext) -> str | None:
+def _select_post_rain(context: SelectionContext) -> str | None:
     weather = context.weather
-    if (
-        weather.is_day
-        and weather.rain_recently
+    if not (
+        weather.rain_recently
         and weather.is_dry
-        and weather.is_clear_sky_condition
-        and weather.cloud <= SUNBREAK_MAX_CLOUD_PERCENT
+        and weather.condition in POST_RAIN_SKY_CONDITIONS
     ):
+        return None
+
+    if context.is_dusk:
+        return "wet-dusk.png"
+
+    if weather.is_day:
+        if weather.condition is WeatherCondition.OVERCAST:
+            return "wet-overcast-day.png"
+        if weather.condition is WeatherCondition.UNKNOWN:
+            if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
+                return "wet-overcast-day.png"
+        elif (
+            weather.cloud > PARTLY_CLOUDY_MAX_CLOUD_PERCENT
+            or weather.low_cloud > PARTLY_CLOUDY_MAX_LOW_CLOUD_PERCENT
+        ):
+            return "wet-overcast-day.png"
         return "sunbreak-after-rain.png"
-    return None
+
+    if weather.condition in {
+        WeatherCondition.PARTLY_CLOUDY,
+        WeatherCondition.OVERCAST,
+    } or (
+        weather.condition is WeatherCondition.UNKNOWN
+        and weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT
+    ):
+        return "wet-cloudy-night.png"
+    return "wet-clear-night.png"
 
 
 def _select_dusk(context: SelectionContext) -> str | None:
@@ -191,9 +222,9 @@ def select_wallpaper(context: SelectionContext) -> str:
     if dense_fog_pick is not None:
         return dense_fog_pick
 
-    sunbreak_pick = _select_post_rain_sunbreak(context)
-    if sunbreak_pick is not None:
-        return sunbreak_pick
+    post_rain_pick = _select_post_rain(context)
+    if post_rain_pick is not None:
+        return post_rain_pick
 
     dusk_pick = _select_dusk(context)
     if dusk_pick is not None:
