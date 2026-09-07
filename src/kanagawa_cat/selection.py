@@ -61,7 +61,7 @@ WMO_SLIGHT_HAIL_THUNDERSTORM_CODE = 96
 CLEAR_OR_MAINLY_CLEAR_CONDITIONS: frozenset[WeatherCondition] = frozenset(
     {WeatherCondition.CLEAR, WeatherCondition.MAINLY_CLEAR}
 )
-DENSE_FOG_OVERRIDE_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+DRY_VISIBILITY_OVERRIDE_CONDITIONS: frozenset[WeatherCondition] = frozenset(
     {
         WeatherCondition.CLEAR,
         WeatherCondition.MAINLY_CLEAR,
@@ -147,19 +147,32 @@ class SelectionContext:
         )
 
 
-def _select_dense_dry_fog_override(context: SelectionContext) -> str | None:
+def _select_rime_fog(context: SelectionContext) -> str | None:
     weather = context.weather
-    if not (
-        weather.visibility_m <= FOG_VISIBILITY_M
-        and weather.is_dry
-        and weather.condition in DENSE_FOG_OVERRIDE_CONDITIONS
-    ):
+    if weather.condition is not WeatherCondition.RIME_FOG:
         return None
-    if context.is_dusk:
-        return "foggy-dusk.png"
     if weather.is_day:
-        return "dense-fog-day.png"
-    return "dense-fog-night.png"
+        return "rime-freezing-fog-day.png"
+    return "rime-freezing-fog-night.png"
+
+
+def _select_dry_visibility_override(context: SelectionContext) -> str | None:
+    weather = context.weather
+    if not (weather.is_dry and weather.condition in DRY_VISIBILITY_OVERRIDE_CONDITIONS):
+        return None
+    if weather.visibility_m <= FOG_VISIBILITY_M:
+        if context.is_dusk:
+            return "foggy-dusk.png"
+        if weather.is_day:
+            return "dense-fog-day.png"
+        return "dense-fog-night.png"
+    if (
+        weather.is_day
+        and context.is_morning
+        and weather.visibility_m <= MIST_VISIBILITY_M
+    ):
+        return "pale-misty-morning.png"
+    return None
 
 
 def _select_post_rain(context: SelectionContext) -> str | None:
@@ -207,9 +220,7 @@ def _select_dusk(context: SelectionContext) -> str | None:
         return None
     weather = context.weather
     condition = weather.condition
-    if condition is WeatherCondition.FOG or (
-        weather.visibility_m <= FOG_VISIBILITY_M and weather.is_dry
-    ):
+    if condition is WeatherCondition.FOG:
         return "foggy-dusk.png"
     if condition is WeatherCondition.OVERCAST:
         return "cloudy-dusk.png"
@@ -222,9 +233,13 @@ def _select_dusk(context: SelectionContext) -> str | None:
 
 def select_wallpaper(context: SelectionContext) -> str:
     """Return the bundled wallpaper filename for these conditions."""
-    dense_fog_pick = _select_dense_dry_fog_override(context)
-    if dense_fog_pick is not None:
-        return dense_fog_pick
+    rime_fog_pick = _select_rime_fog(context)
+    if rime_fog_pick is not None:
+        return rime_fog_pick
+
+    visibility_pick = _select_dry_visibility_override(context)
+    if visibility_pick is not None:
+        return visibility_pick
 
     post_rain_pick = _select_post_rain(context)
     if post_rain_pick is not None:
@@ -307,9 +322,6 @@ def _select_day(context: SelectionContext) -> str:
             return "pale-misty-morning.png"
         return "dense-fog-day.png"
 
-    if condition is WeatherCondition.RIME_FOG:
-        return "rime-freezing-fog-day.png"
-
     # Rain and drizzle.
     if condition is WeatherCondition.DRIZZLE:
         if (
@@ -377,11 +389,7 @@ def _select_day(context: SelectionContext) -> str:
         if weather.low_cloud >= DRIZZLE_LOW_CLOUD_MIN_PERCENT:
             return "low-clouds-drizzle-day.png"
         return "light-rain-overcast-day.png"
-    if weather.is_foggy:
-        if context.is_morning and weather.visibility_m > FOG_VISIBILITY_M:
-            return "pale-misty-morning.png"
-        return "dense-fog-day.png"
-    if weather.visibility_m <= MIST_VISIBILITY_M and context.is_morning:
+    if context.is_morning and weather.is_foggy:
         return "pale-misty-morning.png"
     if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
         return "cloudy-overcast-day.png"
@@ -422,9 +430,6 @@ def _select_night(context: SelectionContext) -> str:
     # Visibility-specific conditions.
     if condition is WeatherCondition.FOG:
         return "dense-fog-night.png"
-
-    if condition is WeatherCondition.RIME_FOG:
-        return "rime-freezing-fog-night.png"
 
     # Rain and drizzle.
     if condition is WeatherCondition.DRIZZLE:
@@ -478,8 +483,6 @@ def _select_night(context: SelectionContext) -> str:
         if measured_intensity <= LIGHT_RAIN_MAX_MM:
             return "light-rain-night.png"
         return "rainy-night.png"
-    if weather.is_foggy:
-        return "dense-fog-night.png"
     if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
         return "dark-cloudy-night.png"
     if weather.is_snow_scene_temperature:

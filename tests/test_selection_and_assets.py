@@ -396,6 +396,161 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(pick(weather), expected)
 
+    def test_direct_visibility_consistently_refines_dry_sky_conditions(self) -> None:
+        morning = datetime.fromisoformat("2026-06-10T08:00+09:00")
+        dusk = datetime.fromisoformat("2026-04-10T19:00+09:00")
+        cases = [
+            (
+                "dense visibility boundary",
+                make_weather(timestamp=morning, visibility_m=1_000.0),
+                "dense-fog-day.png",
+            ),
+            (
+                "partly cloudy above dense boundary",
+                make_weather(
+                    timestamp=morning,
+                    code=2,
+                    visibility_m=1_000.01,
+                ),
+                "pale-misty-morning.png",
+            ),
+            (
+                "mist visibility boundary",
+                make_weather(timestamp=morning, visibility_m=5_000.0),
+                "pale-misty-morning.png",
+            ),
+            (
+                "above mist visibility boundary",
+                make_weather(timestamp=morning, visibility_m=5_000.01),
+                "sunny-morning.png",
+            ),
+            (
+                "visibility precedes recent rain",
+                make_weather(
+                    timestamp=morning,
+                    visibility_m=4_000.0,
+                    rain_recently=True,
+                ),
+                "pale-misty-morning.png",
+            ),
+            (
+                "dense visibility uses dusk variant",
+                make_weather(timestamp=dusk, visibility_m=1_000.0),
+                "foggy-dusk.png",
+            ),
+            (
+                "active rain is not overridden",
+                make_weather(
+                    code=61,
+                    visibility_m=500.0,
+                    precip=0.2,
+                    rain=0.2,
+                ),
+                "light-rain-overcast-day.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_low_cloud_humidity_proxy_is_restricted_to_morning_fallbacks(
+        self,
+    ) -> None:
+        morning = datetime.fromisoformat("2026-06-10T08:00+09:00")
+        night = datetime.fromisoformat("2026-06-10T01:00+09:00")
+        cases = [
+            (
+                "clear WMO remains clear",
+                make_weather(
+                    timestamp=morning,
+                    low_cloud=90.0,
+                    humidity=92.0,
+                ),
+                "sunny-morning.png",
+            ),
+            (
+                "partly cloudy WMO remains cloud-driven",
+                make_weather(
+                    timestamp=morning,
+                    code=2,
+                    cloud=50.0,
+                    low_cloud=90.0,
+                    humidity=92.0,
+                ),
+                "cloudy-overcast-day.png",
+            ),
+            (
+                "overcast morning uses mist proxy",
+                make_weather(
+                    timestamp=morning,
+                    code=3,
+                    low_cloud=85.0,
+                    humidity=92.0,
+                ),
+                "pale-misty-morning.png",
+            ),
+            (
+                "unknown morning uses fog proxy",
+                make_weather(
+                    timestamp=morning,
+                    code=123,
+                    low_cloud=90.0,
+                    humidity=92.0,
+                ),
+                "pale-misty-morning.png",
+            ),
+            (
+                "unknown night ignores humidity proxy",
+                make_weather(
+                    timestamp=night,
+                    code=123,
+                    is_day=False,
+                    low_cloud=90.0,
+                    humidity=92.0,
+                ),
+                "clear-crescent-night.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_rime_fog_remains_specific_at_dusk_and_visibility_boundary(self) -> None:
+        dusk = datetime.fromisoformat("2026-04-10T19:00+09:00")
+        cases = [
+            (
+                make_weather(
+                    timestamp=dusk,
+                    code=48,
+                    visibility_m=1_000.0,
+                ),
+                "rime-freezing-fog-day.png",
+            ),
+            (
+                make_weather(
+                    timestamp=dusk,
+                    code=48,
+                    visibility_m=1_000.01,
+                ),
+                "rime-freezing-fog-day.png",
+            ),
+            (
+                make_weather(
+                    timestamp=dusk,
+                    code=48,
+                    is_day=False,
+                    visibility_m=500.0,
+                ),
+                "rime-freezing-fog-night.png",
+            ),
+        ]
+
+        for weather, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(pick(weather), expected)
+
     def test_wmo_rain_intensity_is_a_minimum_measurements_can_upgrade(self) -> None:
         night = datetime.fromisoformat("2026-06-10T01:00+09:00")
         cases = [
