@@ -35,6 +35,7 @@ STEADY_RAIN_MIN_MM = 0.8
 LIGHT_RAIN_MAX_MM = 0.4
 HEAVY_SNOW_MIN_CM = 0.8
 LIGHT_SNOW_MAX_CM = 0.2
+INDETERMINATE_WALLPAPER = "indeterminate-weather.png"
 
 WMO_DENSE_DRIZZLE_CODE = 55
 WMO_SLIGHT_RAIN_CODE = 61
@@ -54,7 +55,6 @@ DRY_VISIBILITY_OVERRIDE_CONDITIONS: frozenset[WeatherCondition] = frozenset(
         WeatherCondition.PARTLY_CLOUDY,
         WeatherCondition.OVERCAST,
         WeatherCondition.FOG,
-        WeatherCondition.UNKNOWN,
     }
 )
 DUSK_RAIN_CONDITIONS: frozenset[WeatherCondition] = frozenset(
@@ -71,7 +71,6 @@ SURFACE_STATE_SKY_CONDITIONS: frozenset[WeatherCondition] = frozenset(
         WeatherCondition.MAINLY_CLEAR,
         WeatherCondition.PARTLY_CLOUDY,
         WeatherCondition.OVERCAST,
-        WeatherCondition.UNKNOWN,
     }
 )
 SKY_SEVERITY: dict[WeatherCondition, int] = {
@@ -79,7 +78,6 @@ SKY_SEVERITY: dict[WeatherCondition, int] = {
     WeatherCondition.MAINLY_CLEAR: 1,
     WeatherCondition.PARTLY_CLOUDY: 2,
     WeatherCondition.OVERCAST: 3,
-    WeatherCondition.UNKNOWN: -1,
 }
 
 
@@ -214,8 +212,6 @@ def _effective_sky_condition(weather: Weather) -> WeatherCondition:
 def _condition_with_cloud_upgrade(weather: Weather) -> WeatherCondition:
     if weather.condition not in SURFACE_STATE_SKY_CONDITIONS:
         return weather.condition
-    if weather.condition is WeatherCondition.UNKNOWN and weather.has_active_precip:
-        return weather.condition
     return _effective_sky_condition(weather)
 
 
@@ -292,6 +288,9 @@ def _select_dusk(context: SelectionContext) -> str | None:
 
 def select_wallpaper(context: SelectionContext) -> str:
     """Return the bundled wallpaper filename for these conditions."""
+    if context.weather.condition is WeatherCondition.UNKNOWN:
+        return INDETERMINATE_WALLPAPER
+
     rime_fog_pick = _select_rime_fog(context)
     if rime_fog_pick is not None:
         return rime_fog_pick
@@ -436,29 +435,7 @@ def _select_day(context: SelectionContext) -> str:
     if condition is WeatherCondition.SNOW_SHOWERS:
         return "snow-shower-day.png"
 
-    # Unknown-code fallbacks preserve measured-weather precedence.
-    if weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
-        return "heavy-snow-day.png"
-    if weather.snowfall_cm > LIGHT_SNOW_MAX_CM:
-        return "bright-snowfall-day.png"
-    if weather.snowfall_cm > 0:
-        return "light-snow-day.png"
-    measured_intensity = _measured_precip_intensity_mm(weather)
-    if measured_intensity >= HEAVY_RAIN_MIN_MM:
-        return "heavy-rain-day.png"
-    if measured_intensity >= STRONG_RAIN_MIN_MM:
-        return "strong-rain-day.png"
-    if measured_intensity >= STEADY_RAIN_MIN_MM:
-        return "steady-rain-day.png"
-    if weather.has_active_precip:
-        if weather.low_cloud >= DRIZZLE_LOW_CLOUD_MIN_PERCENT:
-            return "low-clouds-drizzle-day.png"
-        return "light-rain-overcast-day.png"
-    if context.is_morning and weather.is_foggy:
-        return "pale-misty-morning.png"
-    if _measured_sky_condition(weather) is WeatherCondition.OVERCAST:
-        return "cloudy-overcast-day.png"
-    return "bright-clear-day.png"
+    raise AssertionError(f"unhandled weather condition: {condition}")
 
 
 def _select_night(context: SelectionContext) -> str:
@@ -532,18 +509,4 @@ def _select_night(context: SelectionContext) -> str:
     if condition is WeatherCondition.SNOW_SHOWERS:
         return "snow-shower-night.png"
 
-    # Unknown-code fallbacks preserve measured-weather precedence.
-    if weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
-        return "heavy-snow-night.png"
-    if weather.snowfall_cm > 0:
-        return "snowing-night.png"
-    measured_intensity = _measured_precip_intensity_mm(weather)
-    if measured_intensity >= HEAVY_RAIN_MIN_MM:
-        return "heavy-rain-night.png"
-    if weather.has_active_precip:
-        if measured_intensity <= LIGHT_RAIN_MAX_MM:
-            return "light-rain-night.png"
-        return "rainy-night.png"
-    if _measured_sky_condition(weather) is WeatherCondition.OVERCAST:
-        return "dark-cloudy-night.png"
-    return "clear-crescent-night.png"
+    raise AssertionError(f"unhandled weather condition: {condition}")

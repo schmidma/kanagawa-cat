@@ -121,6 +121,7 @@ class CliExecutionTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.wallpapers = self.root / "wallpapers"
         self.wallpapers.mkdir()
+        (self.wallpapers / cli.INDETERMINATE_WALLPAPER).write_bytes(b"fallback")
         self.state = self.root / "state"
         self.config = self.root / "config.toml"
         self.config.write_text(
@@ -181,7 +182,7 @@ class CliExecutionTests(unittest.TestCase):
         ):
             result = self._main(arguments)
 
-        self.assertEqual(result, 0)
+        self.assertNotEqual(result, 0)
         fetch.assert_not_called()
         set_wallpaper.assert_not_called()
         self.assertFalse(self.state.exists())
@@ -209,12 +210,12 @@ class CliExecutionTests(unittest.TestCase):
         ):
             result = self._main(arguments)
 
-        self.assertEqual(result, 0)
+        self.assertNotEqual(result, 0)
         fetch.assert_not_called()
         set_wallpaper.assert_not_called()
         self.assertFalse(self.state.exists())
 
-    def test_fresh_fetch_failure_is_nonzero_and_does_not_apply(self) -> None:
+    def test_fresh_fetch_failure_applies_fallback_and_is_nonzero(self) -> None:
         arguments = [
             "--config",
             str(self.config),
@@ -234,10 +235,12 @@ class CliExecutionTests(unittest.TestCase):
             result = self._main(arguments)
 
         self.assertNotEqual(result, 0)
-        set_wallpaper.assert_not_called()
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
         self.assertFalse(self.state.exists())
 
-    def test_incomplete_fresh_data_is_nonzero_and_does_not_apply(self) -> None:
+    def test_incomplete_fresh_data_applies_fallback_and_is_nonzero(self) -> None:
         arguments = [
             "--config",
             str(self.config),
@@ -257,7 +260,9 @@ class CliExecutionTests(unittest.TestCase):
 
         self.assertNotEqual(result, 0)
         select_wallpaper.assert_not_called()
-        set_wallpaper.assert_not_called()
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
         self.assertFalse(self.state.exists())
 
     def test_selected_missing_asset_fails_without_applying(self) -> None:
@@ -279,6 +284,231 @@ class CliExecutionTests(unittest.TestCase):
         self.assertNotEqual(result, 0)
         set_wallpaper.assert_not_called()
         self.assertFalse(self.state.exists())
+
+    def test_missing_selected_asset_applies_fallback_before_mutation(self) -> None:
+        arguments = [
+            "--json-file",
+            str(FIXTURE),
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="missing.png"),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
+
+    def test_indeterminate_selection_applies_fallback_and_is_nonzero(self) -> None:
+        fallback_path = self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        arguments = [
+            "--json-file",
+            str(FIXTURE),
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch(
+                "kanagawa_cat.cli.select_wallpaper",
+                return_value=cli.INDETERMINATE_WALLPAPER,
+            ),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(fallback_path)
+
+    def test_dry_run_indeterminate_selection_has_no_backend_side_effects(self) -> None:
+        arguments = [
+            "--dry-run",
+            "--json-file",
+            str(FIXTURE),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch(
+                "kanagawa_cat.cli.select_wallpaper",
+                return_value=cli.INDETERMINATE_WALLPAPER,
+            ),
+            patch("kanagawa_cat.cli.dms.get_wallpaper") as get_wallpaper,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+            patch("kanagawa_cat.cli.gnome.get_wallpaper") as get_gnome,
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_gnome,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        get_wallpaper.assert_not_called()
+        set_wallpaper.assert_not_called()
+        get_gnome.assert_not_called()
+        set_gnome.assert_not_called()
+
+    def test_gnome_applies_fallback_for_preapply_failure(self) -> None:
+        self.config.write_text(
+            '[wallpaper]\nbackend = "gnome"\n[location]\nlatitude = 1\nlongitude = 2\n',
+            encoding="utf-8",
+        )
+        previous = gnome.WallpaperState(
+            light=gnome.SettingValue(
+                "file:///old-light.png", "'file:///old-light.png'"
+            ),
+            dark=gnome.SettingValue("file:///old-dark.png", "'file:///old-dark.png'"),
+        )
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.gnome.get_wallpaper", return_value=previous),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=RuntimeError("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER,
+            previous,
+        )
+
+    def test_failed_gnome_fallback_application_is_not_retried(self) -> None:
+        self.config.write_text(
+            '[wallpaper]\nbackend = "gnome"\n[location]\nlatitude = 1\nlongitude = 2\n',
+            encoding="utf-8",
+        )
+        previous = gnome.WallpaperState(
+            light=gnome.SettingValue(
+                "file:///old-light.png", "'file:///old-light.png'"
+            ),
+            dark=gnome.SettingValue("file:///old-dark.png", "'file:///old-dark.png'"),
+        )
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.gnome.get_wallpaper", return_value=previous),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=RuntimeError("fresh request failed"),
+            ),
+            patch(
+                "kanagawa_cat.cli.gnome.set_wallpaper",
+                side_effect=RuntimeError("set failed"),
+            ) as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER,
+            previous,
+        )
+
+    def test_missing_fallback_asset_leaves_wallpaper_unchanged(self) -> None:
+        (self.wallpapers / cli.INDETERMINATE_WALLPAPER).unlink()
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=RuntimeError("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_not_called()
+
+    def test_failed_fallback_application_is_not_retried(self) -> None:
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=RuntimeError("fresh request failed"),
+            ),
+            patch(
+                "kanagawa_cat.cli.dms.set_wallpaper",
+                side_effect=RuntimeError("set failed"),
+            ) as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
+
+    def test_failed_normal_application_does_not_attempt_fallback(self) -> None:
+        selected_path = self.wallpapers / "pick.png"
+        selected_path.write_bytes(b"fixture")
+        arguments = [
+            "--json-file",
+            str(FIXTURE),
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.dms.set_wallpaper",
+                side_effect=RuntimeError("set failed"),
+            ) as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(selected_path)
 
     def test_gnome_applies_selected_wallpaper(self) -> None:
         self.config.write_text(

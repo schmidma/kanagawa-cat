@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from . import dms, gnome
-from .selection import SelectionContext, select_wallpaper
+from .selection import INDETERMINATE_WALLPAPER, SelectionContext, select_wallpaper
 from .weather import (
     JsonObject,
     Weather,
@@ -289,24 +289,85 @@ def _load_payload(args: CliArgs, config: Config) -> JsonObject:
     )
 
 
+def _apply_wallpaper(
+    config: Config,
+    selected_path: Path,
+    current_dms: str | None,
+    current_gnome: gnome.WallpaperState | None,
+) -> None:
+    if config.wallpaper_backend == "dms":
+        if current_dms == str(selected_path):
+            print("Wallpaper already selected; no change needed.")
+        else:
+            dms.set_wallpaper(selected_path)
+            print("Wallpaper changed using DMS.")
+        return
+
+    if current_gnome is None:
+        raise RuntimeError("GNOME wallpaper state was not loaded")
+    if gnome.is_selected(current_gnome, selected_path):
+        print("Wallpaper already selected; no change needed.")
+    else:
+        gnome.set_wallpaper(selected_path, current_gnome)
+        print("Wallpaper changed using GNOME.")
+
+
+def _handle_preapply_failure(
+    exc: Exception,
+    args: CliArgs,
+    config: Config,
+    current_dms: str | None,
+    current_gnome: gnome.WallpaperState | None,
+) -> int:
+    print(f"kanagawa-cat: {exc}", file=sys.stderr)
+    fallback_path = config.wallpaper_dir / INDETERMINATE_WALLPAPER
+    if not fallback_path.is_file():
+        print(
+            f"kanagawa-cat: fallback wallpaper not found: {fallback_path}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"Fallback wallpaper: {fallback_path}")
+    if args.dry_run:
+        print("Dry run: fallback wallpaper was not applied.")
+        return 1
+
+    try:
+        _apply_wallpaper(config, fallback_path, current_dms, current_gnome)
+    except Exception as fallback_exc:  # noqa: BLE001 - final best-effort boundary
+        print(
+            f"kanagawa-cat: unable to apply fallback wallpaper: {fallback_exc}",
+            file=sys.stderr,
+        )
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one update and return a process exit status."""
     try:
         args = parse_args(argv)
         config = load_config(args)
+    except Exception as exc:  # noqa: BLE001 - configuration boundary
+        print(f"kanagawa-cat: {exc}", file=sys.stderr)
+        return 1
 
-        current_dms: str | None = None
-        current_gnome: gnome.WallpaperState | None = None
-        if not args.dry_run:
-            try:
-                if config.wallpaper_backend == "dms":
-                    current_dms = dms.get_wallpaper()
-                else:
-                    current_gnome = gnome.get_wallpaper()
-            except (dms.DmsUnavailable, gnome.GnomeUnavailable) as exc:
-                print(f"No wallpaper change: {exc}.")
-                return 0
+    current_dms: str | None = None
+    current_gnome: gnome.WallpaperState | None = None
+    if not args.dry_run:
+        try:
+            if config.wallpaper_backend == "dms":
+                current_dms = dms.get_wallpaper()
+            else:
+                current_gnome = gnome.get_wallpaper()
+        except (dms.DmsUnavailable, gnome.GnomeUnavailable) as exc:
+            print(
+                f"kanagawa-cat: unable to inspect wallpaper backend: {exc}",
+                file=sys.stderr,
+            )
+            return 1
 
+    try:
         payload = _load_payload(args, config)
         weather = parse_weather(payload, config.recent_rain_hours)
         override_time = parse_timestamp(args.now) if args.now is not None else None
@@ -317,25 +378,22 @@ def main(argv: list[str] | None = None) -> int:
         selected_path = config.wallpaper_dir / pick
         if not selected_path.is_file():
             raise RuntimeError(f"selected wallpaper not found: {selected_path}")
-        if args.dry_run:
-            print("Dry run: wallpaper was not changed.")
-            return 0
+    except Exception as exc:  # noqa: BLE001 - decision failures use visual fallback
+        return _handle_preapply_failure(exc, args, config, current_dms, current_gnome)
 
-        if config.wallpaper_backend == "dms":
-            if current_dms == str(selected_path):
-                print("Wallpaper already selected; no change needed.")
-            else:
-                dms.set_wallpaper(selected_path)
-                print("Wallpaper changed using DMS.")
-        else:
-            if current_gnome is None:
-                raise RuntimeError("GNOME wallpaper state was not loaded")
-            if gnome.is_selected(current_gnome, selected_path):
-                print("Wallpaper already selected; no change needed.")
-            else:
-                gnome.set_wallpaper(selected_path, current_gnome)
-                print("Wallpaper changed using GNOME.")
-        return 0
-    except Exception as exc:  # noqa: BLE001 - CLI boundary reports operational errors
+    selected_fallback = pick == INDETERMINATE_WALLPAPER
+    if selected_fallback:
+        print(
+            "kanagawa-cat: weather condition is indeterminate; using fallback wallpaper",
+            file=sys.stderr,
+        )
+    if args.dry_run:
+        print("Dry run: wallpaper was not changed.")
+        return 1 if selected_fallback else 0
+
+    try:
+        _apply_wallpaper(config, selected_path, current_dms, current_gnome)
+    except Exception as exc:  # noqa: BLE001 - never retry after application starts
         print(f"kanagawa-cat: {exc}", file=sys.stderr)
         return 1
+    return 1 if selected_fallback else 0

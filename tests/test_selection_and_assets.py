@@ -11,7 +11,11 @@ from datetime import datetime, timedelta
 
 from _support import PROJECT_ROOT
 
-from kanagawa_cat.selection import SelectionContext, select_wallpaper
+from kanagawa_cat.selection import (
+    INDETERMINATE_WALLPAPER,
+    SelectionContext,
+    select_wallpaper,
+)
 from kanagawa_cat.weather import Weather, weather_code_condition
 
 WALLPAPER_DIR = PROJECT_ROOT / "wallpapers"
@@ -72,19 +76,12 @@ def pick(weather: Weather) -> str:
 
 def referenced_png_literals() -> set[str]:
     tree = ast.parse(SELECTION_SOURCE.read_text(encoding="utf-8"))
-    selectors = (
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
-        and (node.name == "select_wallpaper" or node.name.startswith("_select_"))
-    )
     return {
-        child.value
-        for selector in selectors
-        for child in ast.walk(selector)
-        if isinstance(child, ast.Constant)
-        and isinstance(child.value, str)
-        and child.value.endswith(".png")
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.endswith(".png")
     }
 
 
@@ -229,11 +226,6 @@ class SelectionTests(unittest.TestCase):
                 make_weather(timestamp=day, code=3, cloud=10.0, low_cloud=10.0),
                 "cloudy-overcast-day.png",
             ),
-            (
-                "unknown WMO uses measured partly cloudy tier",
-                make_weather(timestamp=day, code=123, cloud=65.01),
-                "sunny-partly-cloudy-day.png",
-            ),
         ]
 
         for label, weather, expected in cases:
@@ -344,37 +336,6 @@ class SelectionTests(unittest.TestCase):
                     rain_recently=True,
                 ),
                 "wet-overcast-day.png",
-            ),
-            (
-                "unknown partly cloudy",
-                make_weather(
-                    timestamp=noon,
-                    code=123,
-                    cloud=79.99,
-                    rain_recently=True,
-                ),
-                "sunbreak-after-rain.png",
-            ),
-            (
-                "unknown low cloud above overcast bound",
-                make_weather(
-                    timestamp=noon,
-                    code=123,
-                    cloud=79.99,
-                    low_cloud=70.01,
-                    rain_recently=True,
-                ),
-                "wet-overcast-day.png",
-            ),
-            (
-                "unknown remains partly cloudy at 80 percent",
-                make_weather(
-                    timestamp=noon,
-                    code=123,
-                    cloud=80.0,
-                    rain_recently=True,
-                ),
-                "sunbreak-after-rain.png",
             ),
         ]
 
@@ -750,21 +711,10 @@ class SelectionTests(unittest.TestCase):
                 "pale-misty-morning.png",
             ),
             (
-                "unknown morning uses fog proxy",
-                make_weather(
-                    timestamp=morning,
-                    sunrise=morning,
-                    code=123,
-                    low_cloud=90.0,
-                    humidity=92.0,
-                ),
-                "pale-misty-morning.png",
-            ),
-            (
-                "unknown night uses cloud upgrade rather than mist proxy",
+                "overcast night ignores humidity proxy",
                 make_weather(
                     timestamp=night,
-                    code=123,
+                    code=3,
                     is_day=False,
                     low_cloud=90.0,
                     humidity=92.0,
@@ -900,64 +850,24 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
-    def test_unknown_wmo_uses_consistent_measured_rain_tiers(self) -> None:
+    def test_unknown_wmo_always_selects_indeterminate_wallpaper(self) -> None:
         night = datetime.fromisoformat("2026-06-10T01:00+09:00")
         cases = [
+            ("dry sky", make_weather(code=123)),
+            ("overcast measurements", make_weather(code=123, cloud=100.0)),
+            ("fog measurements", make_weather(code=123, visibility_m=500.0)),
+            ("recent rain", make_weather(code=123, rain_recently=True)),
+            ("active rain", make_weather(code=123, rain=1.8)),
+            ("active snow", make_weather(code=123, snowfall_cm=0.8)),
             (
-                "generic precipitation steady boundary",
-                make_weather(code=123, precip=0.8),
-                "steady-rain-day.png",
-            ),
-            (
-                "rain strong boundary",
-                make_weather(code=123, rain=1.2),
-                "strong-rain-day.png",
-            ),
-            (
-                "showers heavy boundary",
-                make_weather(code=123, showers=1.8),
-                "heavy-rain-day.png",
-            ),
-            (
-                "showers use steady tier",
-                make_weather(code=123, showers=1.0),
-                "steady-rain-day.png",
-            ),
-            (
-                "light unknown rain at night",
-                make_weather(
-                    timestamp=night,
-                    code=123,
-                    is_day=False,
-                    rain=0.2,
-                ),
-                "light-rain-night.png",
-            ),
-            (
-                "steady unknown rain at night",
-                make_weather(
-                    timestamp=night,
-                    code=123,
-                    is_day=False,
-                    showers=0.8,
-                ),
-                "rainy-night.png",
-            ),
-            (
-                "heavy unknown rain at night",
-                make_weather(
-                    timestamp=night,
-                    code=123,
-                    is_day=False,
-                    precip=1.8,
-                ),
-                "heavy-rain-night.png",
+                "night",
+                make_weather(timestamp=night, code=123, is_day=False),
             ),
         ]
 
-        for label, weather, expected in cases:
+        for label, weather in cases:
             with self.subTest(label=label):
-                self.assertEqual(pick(weather), expected)
+                self.assertEqual(pick(weather), INDETERMINATE_WALLPAPER)
 
     def test_wmo_snow_intensity_is_a_minimum_measurements_can_upgrade(self) -> None:
         night = datetime.fromisoformat("2026-01-10T01:00+09:00")
@@ -1010,50 +920,6 @@ class SelectionTests(unittest.TestCase):
             (
                 "heavy WMO night minimum",
                 make_weather(timestamp=night, code=75, is_day=False),
-                "heavy-snow-night.png",
-            ),
-        ]
-
-        for label, weather, expected in cases:
-            with self.subTest(label=label):
-                self.assertEqual(pick(weather), expected)
-
-    def test_unknown_wmo_uses_consistent_measured_snowfall_tiers(self) -> None:
-        night = datetime.fromisoformat("2026-01-10T01:00+09:00")
-        cases = [
-            (
-                "light boundary",
-                make_weather(code=123, snowfall_cm=0.2),
-                "light-snow-day.png",
-            ),
-            (
-                "above light boundary",
-                make_weather(code=123, snowfall_cm=0.2001),
-                "bright-snowfall-day.png",
-            ),
-            (
-                "heavy boundary",
-                make_weather(code=123, snowfall_cm=0.8),
-                "heavy-snow-day.png",
-            ),
-            (
-                "night below heavy boundary",
-                make_weather(
-                    timestamp=night,
-                    code=123,
-                    is_day=False,
-                    snowfall_cm=0.7999,
-                ),
-                "snowing-night.png",
-            ),
-            (
-                "night heavy boundary",
-                make_weather(
-                    timestamp=night,
-                    code=123,
-                    is_day=False,
-                    snowfall_cm=0.8,
-                ),
                 "heavy-snow-night.png",
             ),
         ]
@@ -1253,7 +1119,7 @@ class WallpaperAssetTests(unittest.TestCase):
         actual = {path.name for path in WALLPAPER_DIR.glob("*.png")}
         referenced = referenced_png_literals()
 
-        self.assertEqual(len(actual), 69)
+        self.assertEqual(len(actual), 70)
         self.assertEqual(referenced, actual)
 
     def test_checksum_manifest_has_exact_asset_set_and_hashes(self) -> None:
