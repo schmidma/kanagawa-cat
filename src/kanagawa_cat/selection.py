@@ -27,7 +27,8 @@ MIST_VISIBILITY_M = 5000.0
 MIST_PROXY_LOW_CLOUD_PERCENT = 85.0
 MIST_PROXY_HUMIDITY_PERCENT = 92.0
 DRIZZLE_LOW_CLOUD_MIN_PERCENT = 75.0
-OVERCAST_FALLBACK_MIN_CLOUD_PERCENT = 80.0
+MEASURED_CLEAR_MAX_CLOUD_PERCENT = 20.0
+MEASURED_MAINLY_CLEAR_MAX_CLOUD_PERCENT = 65.0
 HEAVY_RAIN_MIN_MM = 1.8
 STRONG_RAIN_MIN_MM = 1.2
 STEADY_RAIN_MIN_MM = 0.8
@@ -73,6 +74,13 @@ SURFACE_STATE_SKY_CONDITIONS: frozenset[WeatherCondition] = frozenset(
         WeatherCondition.UNKNOWN,
     }
 )
+SKY_SEVERITY: dict[WeatherCondition, int] = {
+    WeatherCondition.CLEAR: 0,
+    WeatherCondition.MAINLY_CLEAR: 1,
+    WeatherCondition.PARTLY_CLOUDY: 2,
+    WeatherCondition.OVERCAST: 3,
+    WeatherCondition.UNKNOWN: -1,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,25 +175,43 @@ def _select_dry_visibility_override(context: SelectionContext) -> str | None:
     return None
 
 
-def _uses_overcast_day_surface_scene(weather: Weather) -> bool:
-    if weather.condition is WeatherCondition.OVERCAST:
-        return True
-    if weather.condition is WeatherCondition.UNKNOWN:
-        return weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT
-    return (
+def _measured_sky_condition(weather: Weather) -> WeatherCondition:
+    if (
         weather.cloud > PARTLY_CLOUDY_MAX_CLOUD_PERCENT
         or weather.low_cloud > PARTLY_CLOUDY_MAX_LOW_CLOUD_PERCENT
-    )
+    ):
+        return WeatherCondition.OVERCAST
+    if weather.cloud > MEASURED_MAINLY_CLEAR_MAX_CLOUD_PERCENT:
+        return WeatherCondition.PARTLY_CLOUDY
+    if weather.cloud > MEASURED_CLEAR_MAX_CLOUD_PERCENT:
+        return WeatherCondition.MAINLY_CLEAR
+    return WeatherCondition.CLEAR
+
+
+def _effective_sky_condition(weather: Weather) -> WeatherCondition:
+    measured = _measured_sky_condition(weather)
+    if SKY_SEVERITY[weather.condition] >= SKY_SEVERITY[measured]:
+        return weather.condition
+    return measured
+
+
+def _condition_with_cloud_upgrade(weather: Weather) -> WeatherCondition:
+    if weather.condition not in SURFACE_STATE_SKY_CONDITIONS:
+        return weather.condition
+    if weather.condition is WeatherCondition.UNKNOWN and weather.has_active_precip:
+        return weather.condition
+    return _effective_sky_condition(weather)
+
+
+def _uses_overcast_day_surface_scene(weather: Weather) -> bool:
+    return _effective_sky_condition(weather) is WeatherCondition.OVERCAST
 
 
 def _uses_cloudy_night_surface_scene(weather: Weather) -> bool:
-    return weather.condition in {
+    return _effective_sky_condition(weather) in {
         WeatherCondition.PARTLY_CLOUDY,
         WeatherCondition.OVERCAST,
-    } or (
-        weather.condition is WeatherCondition.UNKNOWN
-        and weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT
-    )
+    }
 
 
 def _select_snow_cover(context: SelectionContext) -> str | None:
@@ -236,7 +262,7 @@ def _select_dusk(context: SelectionContext) -> str | None:
     if not context.is_dusk:
         return None
     weather = context.weather
-    condition = weather.condition
+    condition = _condition_with_cloud_upgrade(weather)
     if condition is WeatherCondition.FOG:
         return "foggy-dusk.png"
     if condition is WeatherCondition.OVERCAST:
@@ -277,7 +303,7 @@ def select_wallpaper(context: SelectionContext) -> str:
 
 def _select_day(context: SelectionContext) -> str:
     weather = context.weather
-    condition = weather.condition
+    condition = _condition_with_cloud_upgrade(weather)
     code = weather.raw_code
 
     # Clear and cloudy skies.
@@ -414,14 +440,14 @@ def _select_day(context: SelectionContext) -> str:
         return "light-rain-overcast-day.png"
     if context.is_morning and weather.is_foggy:
         return "pale-misty-morning.png"
-    if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
+    if _measured_sky_condition(weather) is WeatherCondition.OVERCAST:
         return "cloudy-overcast-day.png"
     return "bright-clear-day.png"
 
 
 def _select_night(context: SelectionContext) -> str:
     weather = context.weather
-    condition = weather.condition
+    condition = _condition_with_cloud_upgrade(weather)
     code = weather.raw_code
 
     # Clear and cloudy skies.
@@ -502,6 +528,6 @@ def _select_night(context: SelectionContext) -> str:
         if measured_intensity <= LIGHT_RAIN_MAX_MM:
             return "light-rain-night.png"
         return "rainy-night.png"
-    if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
+    if _measured_sky_condition(weather) is WeatherCondition.OVERCAST:
         return "dark-cloudy-night.png"
     return "clear-crescent-night.png"

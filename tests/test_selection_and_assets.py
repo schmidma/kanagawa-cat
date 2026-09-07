@@ -184,6 +184,103 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
+    def test_wmo_sky_severity_is_a_minimum_measurements_can_upgrade(self) -> None:
+        day = datetime.fromisoformat("2026-01-10T12:00+09:00")
+        cases = [
+            (
+                "mainly clear measured boundary",
+                make_weather(timestamp=day, cloud=65.0),
+                "bright-clear-day.png",
+            ),
+            (
+                "partly cloudy immediately above boundary",
+                make_weather(timestamp=day, cloud=65.01),
+                "sunny-partly-cloudy-day.png",
+            ),
+            (
+                "partly cloudy measured boundary",
+                make_weather(timestamp=day, cloud=90.0, low_cloud=70.0),
+                "sunny-partly-cloudy-day.png",
+            ),
+            (
+                "total cloud immediately above overcast boundary",
+                make_weather(timestamp=day, cloud=90.01, low_cloud=70.0),
+                "cloudy-overcast-day.png",
+            ),
+            (
+                "low cloud immediately above overcast boundary",
+                make_weather(timestamp=day, cloud=20.0, low_cloud=70.01),
+                "cloudy-overcast-day.png",
+            ),
+            (
+                "WMO partly cloudy is not downgraded",
+                make_weather(timestamp=day, code=2, cloud=10.0, low_cloud=10.0),
+                "sunny-partly-cloudy-day.png",
+            ),
+            (
+                "WMO overcast is not downgraded",
+                make_weather(timestamp=day, code=3, cloud=10.0, low_cloud=10.0),
+                "cloudy-overcast-day.png",
+            ),
+            (
+                "unknown WMO uses measured partly cloudy tier",
+                make_weather(timestamp=day, code=123, cloud=65.01),
+                "sunny-partly-cloudy-day.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_cloud_upgrade_is_consistent_across_contexts(self) -> None:
+        day = datetime.fromisoformat("2026-01-10T12:00+09:00")
+        night = datetime.fromisoformat("2026-01-10T01:00+09:00")
+        dusk = datetime.fromisoformat("2026-01-10T18:00+09:00")
+        cases = [
+            (
+                "ordinary night",
+                make_weather(
+                    timestamp=night,
+                    is_day=False,
+                    cloud=65.01,
+                ),
+                "partly-cloudy-night.png",
+            ),
+            (
+                "overcast dusk",
+                make_weather(
+                    timestamp=dusk,
+                    sunset=dusk,
+                    cloud=90.01,
+                ),
+                "cloudy-dusk.png",
+            ),
+            (
+                "wet night",
+                make_weather(
+                    timestamp=night,
+                    is_day=False,
+                    cloud=65.01,
+                    rain_recently=True,
+                ),
+                "wet-cloudy-night.png",
+            ),
+            (
+                "snow-covered day",
+                make_weather(
+                    timestamp=day,
+                    cloud=90.01,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-overcast-day.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
     def test_post_rain_day_cloud_boundaries(self) -> None:
         noon = datetime.fromisoformat("2026-06-10T12:00+09:00")
         cases = [
@@ -242,7 +339,7 @@ class SelectionTests(unittest.TestCase):
                 "wet-overcast-day.png",
             ),
             (
-                "unknown below fallback bound",
+                "unknown partly cloudy",
                 make_weather(
                     timestamp=noon,
                     code=123,
@@ -252,7 +349,7 @@ class SelectionTests(unittest.TestCase):
                 "sunbreak-after-rain.png",
             ),
             (
-                "unknown ignores partly cloudy low-cloud bound",
+                "unknown low cloud above overcast bound",
                 make_weather(
                     timestamp=noon,
                     code=123,
@@ -260,17 +357,17 @@ class SelectionTests(unittest.TestCase):
                     low_cloud=70.01,
                     rain_recently=True,
                 ),
-                "sunbreak-after-rain.png",
+                "wet-overcast-day.png",
             ),
             (
-                "unknown at fallback bound",
+                "unknown remains partly cloudy at 80 percent",
                 make_weather(
                     timestamp=noon,
                     code=123,
                     cloud=80.0,
                     rain_recently=True,
                 ),
-                "wet-overcast-day.png",
+                "sunbreak-after-rain.png",
             ),
         ]
 
@@ -587,16 +684,16 @@ class SelectionTests(unittest.TestCase):
         night = datetime.fromisoformat("2026-06-10T01:00+09:00")
         cases = [
             (
-                "clear WMO remains clear",
+                "clear WMO upgrades to overcast mist fallback",
                 make_weather(
                     timestamp=morning,
                     low_cloud=90.0,
                     humidity=92.0,
                 ),
-                "sunny-morning.png",
+                "pale-misty-morning.png",
             ),
             (
-                "partly cloudy WMO remains cloud-driven",
+                "partly cloudy WMO upgrades to overcast mist fallback",
                 make_weather(
                     timestamp=morning,
                     code=2,
@@ -604,7 +701,7 @@ class SelectionTests(unittest.TestCase):
                     low_cloud=90.0,
                     humidity=92.0,
                 ),
-                "cloudy-overcast-day.png",
+                "pale-misty-morning.png",
             ),
             (
                 "overcast morning uses mist proxy",
@@ -627,7 +724,7 @@ class SelectionTests(unittest.TestCase):
                 "pale-misty-morning.png",
             ),
             (
-                "unknown night ignores humidity proxy",
+                "unknown night uses cloud upgrade rather than mist proxy",
                 make_weather(
                     timestamp=night,
                     code=123,
@@ -635,7 +732,7 @@ class SelectionTests(unittest.TestCase):
                     low_cloud=90.0,
                     humidity=92.0,
                 ),
-                "clear-crescent-night.png",
+                "dark-cloudy-night.png",
             ),
         ]
 
