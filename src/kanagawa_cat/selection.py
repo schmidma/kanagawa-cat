@@ -198,6 +198,10 @@ def _select_post_rain(context: SelectionContext) -> str | None:
     return "wet-clear-night.png"
 
 
+def _measured_precip_intensity_mm(weather: Weather) -> float:
+    return max(weather.precip, weather.rain, weather.showers)
+
+
 def _select_dusk(context: SelectionContext) -> str | None:
     if not context.is_dusk:
         return None
@@ -319,11 +323,12 @@ def _select_day(context: SelectionContext) -> str:
         return "freezing-drizzle-day.png"
 
     if condition is WeatherCondition.RAIN:
-        if code == WMO_HEAVY_RAIN_CODE or weather.precip >= HEAVY_RAIN_MIN_MM:
+        measured_intensity = _measured_precip_intensity_mm(weather)
+        if code == WMO_HEAVY_RAIN_CODE or measured_intensity >= HEAVY_RAIN_MIN_MM:
             return "heavy-rain-day.png"
-        if weather.precip >= STRONG_RAIN_MIN_MM:
+        if measured_intensity >= STRONG_RAIN_MIN_MM:
             return "strong-rain-day.png"
-        if code == WMO_MODERATE_RAIN_CODE or weather.precip >= STEADY_RAIN_MIN_MM:
+        if code == WMO_MODERATE_RAIN_CODE or measured_intensity >= STEADY_RAIN_MIN_MM:
             return "steady-rain-day.png"
         return "light-rain-overcast-day.png"
 
@@ -361,13 +366,12 @@ def _select_day(context: SelectionContext) -> str:
     # Unknown-code fallbacks preserve measured-weather precedence.
     if weather.snowfall_cm > 0:
         return "light-snow-day.png"
-    if (
-        weather.precip > HEAVY_RAIN_MIN_MM
-        or weather.rain > HEAVY_RAIN_MIN_MM
-        or weather.showers > HEAVY_RAIN_MIN_MM
-    ):
+    measured_intensity = _measured_precip_intensity_mm(weather)
+    if measured_intensity >= HEAVY_RAIN_MIN_MM:
         return "heavy-rain-day.png"
-    if weather.precip > STEADY_RAIN_MIN_MM or weather.rain > STEADY_RAIN_MIN_MM:
+    if measured_intensity >= STRONG_RAIN_MIN_MM:
+        return "strong-rain-day.png"
+    if measured_intensity >= STEADY_RAIN_MIN_MM:
         return "steady-rain-day.png"
     if weather.has_active_precip:
         if weather.low_cloud >= DRIZZLE_LOW_CLOUD_MIN_PERCENT:
@@ -430,9 +434,10 @@ def _select_night(context: SelectionContext) -> str:
         return "freezing-drizzle-night.png"
 
     if condition is WeatherCondition.RAIN:
-        if code == WMO_HEAVY_RAIN_CODE or weather.precip >= HEAVY_RAIN_MIN_MM:
+        measured_intensity = _measured_precip_intensity_mm(weather)
+        if code == WMO_HEAVY_RAIN_CODE or measured_intensity >= HEAVY_RAIN_MIN_MM:
             return "heavy-rain-night.png"
-        if code == WMO_SLIGHT_RAIN_CODE or weather.precip <= LIGHT_RAIN_MAX_MM:
+        if code == WMO_SLIGHT_RAIN_CODE and measured_intensity <= LIGHT_RAIN_MAX_MM:
             return "light-rain-night.png"
         return "rainy-night.png"
 
@@ -466,13 +471,12 @@ def _select_night(context: SelectionContext) -> str:
     # Unknown-code fallbacks preserve measured-weather precedence.
     if weather.snowfall_cm > 0:
         return "snowing-night.png"
-    if (
-        weather.precip > HEAVY_RAIN_MIN_MM
-        or weather.rain > HEAVY_RAIN_MIN_MM
-        or weather.showers > HEAVY_RAIN_MIN_MM
-    ):
+    measured_intensity = _measured_precip_intensity_mm(weather)
+    if measured_intensity >= HEAVY_RAIN_MIN_MM:
         return "heavy-rain-night.png"
     if weather.has_active_precip:
+        if measured_intensity <= LIGHT_RAIN_MAX_MM:
+            return "light-rain-night.png"
         return "rainy-night.png"
     if weather.is_foggy:
         return "dense-fog-night.png"

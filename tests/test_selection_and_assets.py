@@ -396,11 +396,153 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(pick(weather), expected)
 
-    def test_rain_and_snow_intensity_boundaries_preserve_operators(self) -> None:
+    def test_wmo_rain_intensity_is_a_minimum_measurements_can_upgrade(self) -> None:
+        night = datetime.fromisoformat("2026-06-10T01:00+09:00")
         cases = [
-            (make_weather(code=61, precip=1.8), "heavy-rain-day.png"),
-            (make_weather(code=123, precip=1.8), "steady-rain-day.png"),
-            (make_weather(code=123, precip=1.81), "heavy-rain-day.png"),
+            ("slight day", make_weather(code=61), "light-rain-overcast-day.png"),
+            (
+                "below steady boundary",
+                make_weather(code=61, precip=0.7999),
+                "light-rain-overcast-day.png",
+            ),
+            (
+                "below strong boundary",
+                make_weather(code=61, precip=1.1999),
+                "steady-rain-day.png",
+            ),
+            (
+                "below heavy boundary",
+                make_weather(code=61, precip=1.7999),
+                "strong-rain-day.png",
+            ),
+            (
+                "moderate day minimum",
+                make_weather(code=63, precip=0.2),
+                "steady-rain-day.png",
+            ),
+            (
+                "rain field upgrades to steady",
+                make_weather(code=61, rain=0.8),
+                "steady-rain-day.png",
+            ),
+            (
+                "showers field upgrades to strong",
+                make_weather(code=61, showers=1.2),
+                "strong-rain-day.png",
+            ),
+            (
+                "generic precipitation upgrades to heavy",
+                make_weather(code=61, precip=1.8),
+                "heavy-rain-day.png",
+            ),
+            ("heavy WMO minimum", make_weather(code=65), "heavy-rain-day.png"),
+            (
+                "slight night at light boundary",
+                make_weather(
+                    timestamp=night,
+                    code=61,
+                    is_day=False,
+                    precip=0.4,
+                ),
+                "light-rain-night.png",
+            ),
+            (
+                "slight night upgraded above light boundary",
+                make_weather(
+                    timestamp=night,
+                    code=61,
+                    is_day=False,
+                    precip=0.4001,
+                ),
+                "rainy-night.png",
+            ),
+            (
+                "moderate night minimum",
+                make_weather(timestamp=night, code=63, is_day=False),
+                "rainy-night.png",
+            ),
+            (
+                "heavy WMO night minimum",
+                make_weather(timestamp=night, code=65, is_day=False),
+                "heavy-rain-night.png",
+            ),
+            (
+                "rain field upgrades night to heavy",
+                make_weather(
+                    timestamp=night,
+                    code=61,
+                    is_day=False,
+                    rain=1.8,
+                ),
+                "heavy-rain-night.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_unknown_wmo_uses_consistent_measured_rain_tiers(self) -> None:
+        night = datetime.fromisoformat("2026-06-10T01:00+09:00")
+        cases = [
+            (
+                "generic precipitation steady boundary",
+                make_weather(code=123, precip=0.8),
+                "steady-rain-day.png",
+            ),
+            (
+                "rain strong boundary",
+                make_weather(code=123, rain=1.2),
+                "strong-rain-day.png",
+            ),
+            (
+                "showers heavy boundary",
+                make_weather(code=123, showers=1.8),
+                "heavy-rain-day.png",
+            ),
+            (
+                "showers use steady tier",
+                make_weather(code=123, showers=1.0),
+                "steady-rain-day.png",
+            ),
+            (
+                "light unknown rain at night",
+                make_weather(
+                    timestamp=night,
+                    code=123,
+                    is_day=False,
+                    rain=0.2,
+                ),
+                "light-rain-night.png",
+            ),
+            (
+                "steady unknown rain at night",
+                make_weather(
+                    timestamp=night,
+                    code=123,
+                    is_day=False,
+                    showers=0.8,
+                ),
+                "rainy-night.png",
+            ),
+            (
+                "heavy unknown rain at night",
+                make_weather(
+                    timestamp=night,
+                    code=123,
+                    is_day=False,
+                    precip=1.8,
+                ),
+                "heavy-rain-night.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_snowfall_intensity_boundaries(self) -> None:
+        cases = [
             (make_weather(code=73, snowfall_cm=0.8), "heavy-snow-day.png"),
             (make_weather(code=73, snowfall_cm=0.2), "light-snow-day.png"),
             (make_weather(code=73, snowfall_cm=0.21), "bright-snowfall-day.png"),
