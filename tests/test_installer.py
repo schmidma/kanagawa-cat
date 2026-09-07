@@ -49,6 +49,7 @@ class InstallerIntegrationTests(unittest.TestCase):
         self.fake_bin.mkdir()
 
         shutil.copy2(PROJECT_ROOT / "install.sh", self.project / "install.sh")
+        shutil.copy2(PROJECT_ROOT / "pyproject.toml", self.project / "pyproject.toml")
         shutil.copy2(
             PROJECT_ROOT / "config.example.toml",
             self.project / "config.example.toml",
@@ -295,6 +296,27 @@ class InstallerIntegrationTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_missing_project_version_creates_no_installation_paths(self) -> None:
+        (self.project / "pyproject.toml").write_text(
+            '[project]\nname = "kanagawa-cat"\n', encoding="utf-8"
+        )
+
+        failed = self._run_installer()
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_malformed_project_metadata_preserves_existing_installation(self) -> None:
+        first = self._run_installer()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        before_failure = self._installed_snapshot()
+        (self.project / "pyproject.toml").write_text("[project\n", encoding="utf-8")
+
+        failed = self._run_installer()
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self._installed_snapshot(), before_failure)
+
     def test_rerun_preserves_config_and_invalid_source_changes_nothing(self) -> None:
         first = self._run_installer()
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -325,10 +347,23 @@ class InstallerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(help_result.returncode, 0, help_result.stderr)
         self.assertIn("--dry-run", help_result.stdout)
+        with (self.project / "pyproject.toml").open("rb") as file:
+            project_version = tomllib.load(file)["project"]["version"]
+        version_result = subprocess.run(
+            [str(app), "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=self.environment,
+            timeout=10,
+        )
+        self.assertEqual(version_result.returncode, 0, version_result.stderr)
+        self.assertEqual(version_result.stdout, f"kanagawa-cat {project_version}\n")
         with zipfile.ZipFile(app) as archive:
             self.assertFalse(any("__pycache__" in name for name in archive.namelist()))
             self.assertIn("kanagawa_cat/cli.py", archive.namelist())
             self.assertIn("kanagawa_cat/gnome.py", archive.namelist())
+            self.assertIn("kanagawa_cat/_project_metadata.toml", archive.namelist())
 
         service_text = service.read_text(encoding="utf-8")
         self.assertIn(

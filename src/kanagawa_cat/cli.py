@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 
-from . import dms, gnome
+from . import __version__, dms, gnome
 from .selection import INDETERMINATE_WALLPAPER, SelectionContext, select_wallpaper
 from .weather import (
     JsonObject,
@@ -23,7 +23,9 @@ from .weather import (
     read_json_object,
 )
 
-DEFAULT_USER_AGENT = "kanagawa-cat/0.1.0 (+https://github.com/schmidma/kanagawa-cat)"
+DEFAULT_USER_AGENT = (
+    f"kanagawa-cat/{__version__} (+https://github.com/schmidma/kanagawa-cat)"
+)
 CONFIG_SUBDIR = "kanagawa-cat"
 type WallpaperBackend = Literal["dms", "gnome"]
 
@@ -186,7 +188,13 @@ def load_config(args: CliArgs) -> Config:
 
 def parse_args(argv: list[str] | None = None) -> CliArgs:
     parser = argparse.ArgumentParser(
-        description="Select and apply a Kanagawa Cat wallpaper based on Open-Meteo weather."
+        prog="kanagawa-cat",
+        description="Select and apply a Kanagawa Cat wallpaper based on Open-Meteo weather.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "--dry-run",

@@ -43,7 +43,7 @@ Then enable automatic updates:
 systemctl --user enable --now kanagawa-cat.timer
 ```
 
-The timer runs every 15 minutes while the graphical session is active. If the configured wallpaper backend or fresh weather data is unavailable, the current wallpaper is left unchanged.
+The timer runs every 15 minutes while the graphical session is active. If fresh weather data is unavailable or invalid, Kanagawa Cat applies its indeterminate-weather wallpaper when the configured backend is available and exits with a nonzero status. If the backend itself is unavailable, the current wallpaper is left unchanged.
 
 On GNOME, Kanagawa Cat assigns the selected image to both the light and dark wallpaper settings. GNOME therefore keeps the same weather wallpaper when the appearance changes. Image placement and the lock-screen background are not modified.
 
@@ -55,6 +55,12 @@ Run an update immediately:
 kanagawa-cat
 ```
 
+Show the installed version:
+
+```sh
+kanagawa-cat --version
+```
+
 Check the timer and recent update logs:
 
 ```sh
@@ -62,7 +68,7 @@ systemctl --user status kanagawa-cat.timer
 journalctl --user -u kanagawa-cat.service -n 50
 ```
 
-To update, pull a newer version and rerun `./install.sh`. Existing configuration and state are preserved.
+To update, pull a newer version and rerun `./install.sh`. Existing configuration and state are preserved. See [`CHANGELOG.md`](CHANGELOG.md) for user-visible changes.
 
 To stop automatic updates:
 
@@ -109,7 +115,7 @@ uv run ruff format --check .
 uv run basedpyright
 ```
 
-`install.sh` installs the application directly from the source checkout. Wheel and package-index installation are not supported yet.
+Set a release version with `uv version VERSION`; uv updates `pyproject.toml` and `uv.lock`, and the installer embeds that metadata into the application. `install.sh` installs the application directly from the source checkout. Wheel and package-index installation are not supported yet.
 
 ## Licenses
 

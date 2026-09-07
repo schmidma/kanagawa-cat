@@ -31,7 +31,16 @@ root_dir=$("$python_path" -c \
     "$0") || fail 'could not locate the source root'
 
 [ -d "$root_dir/src/kanagawa_cat" ] || fail 'src/kanagawa_cat is missing'
+[ -f "$root_dir/pyproject.toml" ] || fail 'pyproject.toml is missing'
 [ -f "$root_dir/wallpapers/SHA256SUMS" ] || fail 'wallpaper checksums are missing'
+project_version=$("$python_path" -c '
+import sys, tomllib
+with open(sys.argv[1], "rb") as file:
+    version = tomllib.load(file).get("project", {}).get("version")
+if not isinstance(version, str) or not version:
+    raise SystemExit(1)
+print(version)
+' "$root_dir/pyproject.toml") || fail 'project version is missing or invalid'
 [ -f "$root_dir/config.example.toml" ] || fail 'config.example.toml is missing'
 [ -f "$root_dir/systemd/kanagawa-cat.service" ] || fail 'service unit is missing'
 [ -f "$root_dir/systemd/kanagawa-cat.timer" ] || fail 'timer unit is missing'
@@ -174,6 +183,8 @@ mkdir -p "$staged_sources" "$staged_wallpapers"
     find kanagawa_cat -type f -name '*.py' \
         -exec cp --parents -- {} "$staged_sources" \;
 )
+cp -- "$root_dir/pyproject.toml" \
+    "$staged_sources/kanagawa_cat/_project_metadata.toml"
 [ -f "$staged_sources/kanagawa_cat/cli.py" ] || fail 'application source is incomplete'
 "$python_path" -m zipapp "$staged_sources" \
     --compress \
@@ -182,6 +193,8 @@ mkdir -p "$staged_sources" "$staged_wallpapers"
     --output "$staged_zipapp"
 chmod 755 "$staged_zipapp"
 "$staged_zipapp" --help >/dev/null || fail 'staged application failed its --help check'
+[ "$("$staged_zipapp" --version)" = "kanagawa-cat $project_version" ] ||
+    fail 'staged application reported the wrong version'
 
 find "$root_dir/wallpapers" -mindepth 1 -maxdepth 1 -name '*.png' \
     -exec cp -- {} "$staged_wallpapers/" \;
