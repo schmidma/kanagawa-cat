@@ -20,6 +20,10 @@ type JsonObject = dict[str, object]
 type JsonArray = list[object]
 
 OPEN_METEO_BASE_URL = "https://api.open-meteo.com/v1/forecast"
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 12.0
+MAX_REQUEST_TIMEOUT_SECONDS = 60.0
+DEFAULT_REQUEST_ATTEMPTS = 3
+MAX_REQUEST_ATTEMPTS = 10
 OPEN_METEO_CURRENT_FIELDS = (
     "temperature_2m",
     "relative_humidity_2m",
@@ -566,6 +570,8 @@ def fetch_weather(
     altitude: str | None,
     recent_rain_hours: float,
     user_agent: str,
+    request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    request_attempts: int = DEFAULT_REQUEST_ATTEMPTS,
     diagnostic_file: Path | None = None,
 ) -> JsonObject:
     """Fetch fresh weather, retry failures, and never use a stale response."""
@@ -577,9 +583,9 @@ def fetch_weather(
     last_error: Exception | None = None
     payload: JsonObject | None = None
     text = ""
-    for _attempt in range(3):
+    for _attempt in range(request_attempts):
         try:
-            with urlopen(request, timeout=12) as response:
+            with urlopen(request, timeout=request_timeout_seconds) as response:
                 body = response.read()
                 encoding = response.headers.get("Content-Encoding", "")
                 if "gzip" in encoding.lower():
@@ -603,7 +609,11 @@ def fetch_weather(
         break
     if payload is None:
         detail = f": {last_error}" if last_error is not None else ""
-        raise RuntimeError(f"fresh Open-Meteo request failed after 3 attempts{detail}")
+        attempt_label = "attempt" if request_attempts == 1 else "attempts"
+        raise RuntimeError(
+            f"fresh Open-Meteo request failed after {request_attempts} "
+            f"{attempt_label}{detail}"
+        )
     if diagnostic_file is not None:
         _write_text_atomic(diagnostic_file, text)
     return payload

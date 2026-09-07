@@ -15,6 +15,10 @@ from typing import Literal, cast
 from . import __version__, dms, gnome
 from .selection import INDETERMINATE_WALLPAPER, SelectionContext, select_wallpaper
 from .weather import (
+    DEFAULT_REQUEST_ATTEMPTS,
+    DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    MAX_REQUEST_ATTEMPTS,
+    MAX_REQUEST_TIMEOUT_SECONDS,
     JsonObject,
     Weather,
     fetch_weather,
@@ -37,6 +41,8 @@ class Config:
     longitude: str | None
     altitude: str | None
     recent_rain_hours: float
+    request_timeout_seconds: float
+    request_attempts: int
     wallpaper_dir: Path
     state_dir: Path
     user_agent: str
@@ -103,6 +109,35 @@ def _float_value(value: object, label: str, default: float) -> float:
     return parsed
 
 
+def _request_timeout_value(value: object, label: str, default: float) -> float:
+    parsed = _float_value(value, label, default)
+    if parsed <= 0 or parsed > MAX_REQUEST_TIMEOUT_SECONDS:
+        raise ValueError(
+            f"{label} must be greater than 0 and at most "
+            f"{MAX_REQUEST_TIMEOUT_SECONDS:g}"
+        )
+    return parsed
+
+
+def _request_attempts_value(value: object, label: str, default: int) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise TypeError(f"{label} must be an integer")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = int(value)
+        except ValueError as exc:
+            raise ValueError(f"{label} must be an integer") from exc
+    else:
+        raise TypeError(f"{label} must be an integer")
+    if parsed < 1 or parsed > MAX_REQUEST_ATTEMPTS:
+        raise ValueError(f"{label} must be between 1 and {MAX_REQUEST_ATTEMPTS}")
+    return parsed
+
+
 def _table(data: dict[str, object], name: str) -> dict[str, object]:
     value = data.get(name)
     if value is None:
@@ -151,6 +186,16 @@ def load_config(args: CliArgs) -> Config:
     recent_rain_hours = _float_value(
         weather.get("recent_rain_hours"), "[weather] recent_rain_hours", 3.0
     )
+    request_timeout_seconds = _request_timeout_value(
+        weather.get("request_timeout_seconds"),
+        "[weather] request_timeout_seconds",
+        DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    )
+    request_attempts = _request_attempts_value(
+        weather.get("request_attempts"),
+        "[weather] request_attempts",
+        DEFAULT_REQUEST_ATTEMPTS,
+    )
     wallpaper_dir = _path_value(paths.get("wallpaper_dir"), "[paths] wallpaper_dir")
     state_dir = _path_value(paths.get("state_dir"), "[paths] state_dir")
 
@@ -165,6 +210,18 @@ def load_config(args: CliArgs) -> Config:
         recent_rain_hours = _float_value(
             env_hours, "KANAGAWA_CAT_RECENT_RAIN_HOURS", recent_rain_hours
         )
+    env_timeout = _env("KANAGAWA_CAT_REQUEST_TIMEOUT_SECONDS")
+    if env_timeout is not None:
+        request_timeout_seconds = _request_timeout_value(
+            env_timeout,
+            "KANAGAWA_CAT_REQUEST_TIMEOUT_SECONDS",
+            request_timeout_seconds,
+        )
+    env_attempts = _env("KANAGAWA_CAT_REQUEST_ATTEMPTS")
+    if env_attempts is not None:
+        request_attempts = _request_attempts_value(
+            env_attempts, "KANAGAWA_CAT_REQUEST_ATTEMPTS", request_attempts
+        )
     env_wallpapers = _env("KANAGAWA_CAT_WALLPAPER_DIR")
     if env_wallpapers is not None:
         wallpaper_dir = Path(env_wallpapers).expanduser()
@@ -178,6 +235,8 @@ def load_config(args: CliArgs) -> Config:
         longitude=longitude,
         altitude=altitude,
         recent_rain_hours=recent_rain_hours,
+        request_timeout_seconds=request_timeout_seconds,
+        request_attempts=request_attempts,
         wallpaper_dir=args.wallpaper_dir
         or wallpaper_dir
         or data_root / CONFIG_SUBDIR / "wallpapers",
@@ -293,6 +352,8 @@ def _load_payload(args: CliArgs, config: Config) -> JsonObject:
         altitude=config.altitude,
         recent_rain_hours=config.recent_rain_hours,
         user_agent=config.user_agent,
+        request_timeout_seconds=config.request_timeout_seconds,
+        request_attempts=config.request_attempts,
         diagnostic_file=None if args.dry_run else config.response_file,
     )
 

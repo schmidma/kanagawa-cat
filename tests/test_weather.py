@@ -497,13 +497,17 @@ class WeatherTransportTests(unittest.TestCase):
         return response
 
     @staticmethod
-    def _fetch() -> dict[str, object]:
+    def _fetch(
+        *, timeout_seconds: float = 12.0, attempts: int = 3
+    ) -> dict[str, object]:
         return fetch_weather(
             latitude="1",
             longitude="2",
             altitude=None,
             recent_rain_hours=3.0,
             user_agent="test",
+            request_timeout_seconds=timeout_seconds,
+            request_attempts=attempts,
         )
 
     def test_retryable_fetch_failure_retries(self) -> None:
@@ -527,6 +531,19 @@ class WeatherTransportTests(unittest.TestCase):
 
         self.assertEqual(open_url.call_count, 3)
 
+    def test_configured_timeout_and_attempt_count_are_used(self) -> None:
+        response = self._response(b"not json")
+        with (
+            patch("kanagawa_cat.weather.urlopen", return_value=response) as open_url,
+            self.assertRaisesRegex(RuntimeError, "after 2 attempts"),
+        ):
+            self._fetch(timeout_seconds=7.5, attempts=2)
+
+        self.assertEqual(open_url.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in open_url.call_args_list], [7.5, 7.5]
+        )
+
     def test_diagnostic_write_failure_is_not_retried(self) -> None:
         response = self._response(b'{"ok": true}')
         with (
@@ -543,6 +560,8 @@ class WeatherTransportTests(unittest.TestCase):
                 altitude=None,
                 recent_rain_hours=3.0,
                 user_agent="test",
+                request_timeout_seconds=12.0,
+                request_attempts=3,
                 diagnostic_file=Path("diagnostic.json"),
             )
 

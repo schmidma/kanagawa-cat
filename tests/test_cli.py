@@ -32,6 +32,8 @@ longitude = 2.5
 altitude = 30
 [weather]
 recent_rain_hours = 4.5
+request_timeout_seconds = 20
+request_attempts = 4
 [paths]
 wallpaper_dir = "~/from-toml/wallpapers"
 state_dir = "~/from-toml/state"
@@ -53,6 +55,8 @@ state_dir = "~/from-toml/state"
                 "KANAGAWA_CAT_LATITUDE": "3.75",
                 "KANAGAWA_CAT_ALTITUDE": "40",
                 "KANAGAWA_CAT_RECENT_RAIN_HOURS": "6",
+                "KANAGAWA_CAT_REQUEST_TIMEOUT_SECONDS": "7.5",
+                "KANAGAWA_CAT_REQUEST_ATTEMPTS": "2",
                 "KANAGAWA_CAT_WALLPAPER_DIR": str(root / "env-wallpapers"),
                 "KANAGAWA_CAT_STATE_DIR": str(root / "env-state"),
                 "KANAGAWA_CAT_OPEN_METEO_USER_AGENT": "test-agent",
@@ -65,6 +69,8 @@ state_dir = "~/from-toml/state"
         self.assertEqual(config.longitude, "2.5")
         self.assertEqual(config.altitude, "40")
         self.assertEqual(config.recent_rain_hours, 6.0)
+        self.assertEqual(config.request_timeout_seconds, 7.5)
+        self.assertEqual(config.request_attempts, 2)
         self.assertEqual(config.wallpaper_dir, root / "env-wallpapers")
         self.assertEqual(config.state_dir, root / "env-state")
         self.assertEqual(config.user_agent, "test-agent")
@@ -87,6 +93,41 @@ state_dir = "~/from-toml/state"
             with self.assertRaisesRegex(ValueError, 'must be "dms" or "gnome"'):
                 cli.load_config(args)
 
+    def test_weather_transport_defaults_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config_path = Path(temporary) / "config.toml"
+            args = cli.CliArgs(
+                dry_run=True,
+                json_file=None,
+                now=None,
+                config=config_path,
+                state_dir=None,
+                wallpaper_dir=None,
+            )
+            config_path.write_text("", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                config = cli.load_config(args)
+            self.assertEqual(config.request_timeout_seconds, 12.0)
+            self.assertEqual(config.request_attempts, 3)
+
+            cases = (
+                ("request_timeout_seconds = 0", "greater than 0"),
+                ("request_timeout_seconds = 61", "at most 60"),
+                ("request_timeout_seconds = nan", "finite"),
+                ("request_attempts = 0", "between 1 and 10"),
+                ("request_attempts = 11", "between 1 and 10"),
+                ("request_attempts = 1.0", "must be an integer"),
+                ("request_attempts = true", "must be an integer"),
+            )
+            for setting, message in cases:
+                with self.subTest(setting=setting):
+                    config_path.write_text(f"[weather]\n{setting}\n", encoding="utf-8")
+                    with (
+                        patch.dict(os.environ, {}, clear=True),
+                        self.assertRaisesRegex((TypeError, ValueError), message),
+                    ):
+                        cli.load_config(args)
+
     def test_live_payload_requires_location(self) -> None:
         config = cli.Config(
             wallpaper_backend="dms",
@@ -94,6 +135,8 @@ state_dir = "~/from-toml/state"
             longitude=None,
             altitude=None,
             recent_rain_hours=3.0,
+            request_timeout_seconds=12.0,
+            request_attempts=3,
             wallpaper_dir=Path("wallpapers"),
             state_dir=Path("state"),
             user_agent="test",
@@ -113,6 +156,42 @@ state_dir = "~/from-toml/state"
         ):
             cli._load_payload(args, config)
         fetch.assert_not_called()
+
+    def test_live_payload_passes_weather_transport_settings(self) -> None:
+        config = cli.Config(
+            wallpaper_backend="dms",
+            latitude="1",
+            longitude="2",
+            altitude=None,
+            recent_rain_hours=3.0,
+            request_timeout_seconds=7.5,
+            request_attempts=2,
+            wallpaper_dir=Path("wallpapers"),
+            state_dir=Path("state"),
+            user_agent="test",
+        )
+        args = cli.CliArgs(
+            dry_run=True,
+            json_file=None,
+            now=None,
+            config=None,
+            state_dir=None,
+            wallpaper_dir=None,
+        )
+
+        with patch("kanagawa_cat.cli.fetch_weather", return_value={}) as fetch:
+            cli._load_payload(args, config)
+
+        fetch.assert_called_once_with(
+            latitude="1",
+            longitude="2",
+            altitude=None,
+            recent_rain_hours=3.0,
+            user_agent="test",
+            request_timeout_seconds=7.5,
+            request_attempts=2,
+            diagnostic_file=None,
+        )
 
 
 class CliExecutionTests(unittest.TestCase):

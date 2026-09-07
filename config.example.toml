@@ -11,6 +11,12 @@ backend = "dms"
 # Rain within this trailing window counts as recent. Default: 3 hours.
 recent_rain_hours = 3.0
 
+# Network timeout for each Open-Meteo request. Range: >0 to 60 seconds.
+request_timeout_seconds = 12.0
+
+# Total Open-Meteo request attempts. Range: 1 to 10.
+request_attempts = 3
+
 # Optional path overrides outside the installed systemd service. CLI defaults
 # use XDG_DATA_HOME and XDG_STATE_HOME. The service passes fixed paths directly.
 [paths]
