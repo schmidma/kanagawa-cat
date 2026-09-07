@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import http.client
+import ssl
 import unittest
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from _support import weather_payload
 
 from kanagawa_cat.weather import (
     WMO_CONDITION_BY_CODE,
     WeatherCondition,
+    WeatherResponseError,
+    WeatherUnavailable,
     fetch_weather,
     open_meteo_query,
     parse_weather,
@@ -521,11 +525,87 @@ class WeatherTransportTests(unittest.TestCase):
         self.assertEqual(payload, {"ok": True})
         self.assertEqual(open_url.call_count, 2)
 
-    def test_malformed_json_retries_three_times(self) -> None:
+    def test_exhausted_connection_failures_are_weather_unavailability(self) -> None:
+        with (
+            patch(
+                "kanagawa_cat.weather.urlopen",
+                side_effect=URLError("network unreachable"),
+            ) as open_url,
+            self.assertRaisesRegex(WeatherUnavailable, "after 3 attempts"),
+        ):
+            self._fetch()
+
+        self.assertEqual(open_url.call_count, 3)
+
+    def test_malformed_json_is_a_response_error_after_retries(self) -> None:
         response = self._response(b"not json")
         with (
             patch("kanagawa_cat.weather.urlopen", return_value=response) as open_url,
-            self.assertRaisesRegex(RuntimeError, "after 3 attempts"),
+            self.assertRaisesRegex(WeatherResponseError, "after 3 attempts"),
+        ):
+            self._fetch()
+
+        self.assertEqual(open_url.call_count, 3)
+
+    def test_malformed_gzip_is_a_response_error_after_retries(self) -> None:
+        response = self._response(b"not gzip")
+        response.headers.get.return_value = "gzip"
+        with (
+            patch("kanagawa_cat.weather.urlopen", return_value=response) as open_url,
+            self.assertRaisesRegex(WeatherResponseError, "after 3 attempts"),
+        ):
+            self._fetch()
+
+        self.assertEqual(open_url.call_count, 3)
+
+    def test_response_error_is_not_masked_by_later_connection_failures(self) -> None:
+        malformed = self._response(b"not json")
+        with (
+            patch(
+                "kanagawa_cat.weather.urlopen",
+                side_effect=[
+                    malformed,
+                    URLError("network unreachable"),
+                    URLError("network unreachable"),
+                ],
+            ),
+            self.assertRaisesRegex(WeatherResponseError, "after 3 attempts") as raised,
+        ):
+            self._fetch()
+
+        self.assertIn("Expecting value", str(raised.exception))
+        self.assertNotIn("network unreachable", str(raised.exception))
+
+    def test_protocol_error_is_a_response_error_after_retries(self) -> None:
+        with (
+            patch(
+                "kanagawa_cat.weather.urlopen",
+                side_effect=http.client.RemoteDisconnected("connection closed"),
+            ),
+            self.assertRaisesRegex(WeatherResponseError, "connection closed"),
+        ):
+            self._fetch()
+
+    def test_ssl_error_is_a_response_error_after_retries(self) -> None:
+        certificate_error = ssl.SSLCertVerificationError(
+            1, "certificate verification failed"
+        )
+        with (
+            patch(
+                "kanagawa_cat.weather.urlopen",
+                side_effect=URLError(certificate_error),
+            ),
+            self.assertRaisesRegex(
+                WeatherResponseError, "certificate verification failed"
+            ),
+        ):
+            self._fetch()
+
+    def test_http_error_is_a_response_error_after_retries(self) -> None:
+        error = HTTPError("https://api.open-meteo.com", 503, "unavailable", None, None)
+        with (
+            patch("kanagawa_cat.weather.urlopen", side_effect=error) as open_url,
+            self.assertRaisesRegex(WeatherResponseError, "after 3 attempts"),
         ):
             self._fetch()
 

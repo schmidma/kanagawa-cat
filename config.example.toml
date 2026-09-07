@@ -11,7 +11,7 @@ backend = "dms"
 # Rain within this trailing window counts as recent. Default: 3 hours.
 recent_rain_hours = 3.0
 
-# Keep the current wallpaper after a transient weather failure if the last
+# Keep the current wallpaper after a connection-level weather failure if the last
 # successful live update is this recent. Set to 0 to disable. Range: 0 to 24 hours.
 failure_grace_hours = 1.0
 

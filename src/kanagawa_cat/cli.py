@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Literal, cast
 
 from . import __version__, dms, gnome
-from .selection import INDETERMINATE_WALLPAPER, SelectionContext, select_wallpaper
+from .selection import (
+    INDETERMINATE_WALLPAPER,
+    WEATHER_UNAVAILABLE_WALLPAPER,
+    SelectionContext,
+    select_wallpaper,
+)
 from .weather import (
     DEFAULT_REQUEST_ATTEMPTS,
     DEFAULT_REQUEST_TIMEOUT_SECONDS,
@@ -22,6 +27,7 @@ from .weather import (
     MAX_REQUEST_TIMEOUT_SECONDS,
     JsonObject,
     Weather,
+    WeatherResponseError,
     WeatherUnavailable,
     fetch_weather,
     parse_timestamp,
@@ -470,7 +476,7 @@ def _load_weather(args: CliArgs, config: Config) -> Weather:
         return parse_weather(payload, config.recent_rain_hours)
     except (TypeError, ValueError) as exc:
         if args.json_file is None:
-            raise WeatherUnavailable(
+            raise WeatherResponseError(
                 f"fresh Open-Meteo response was invalid: {exc}"
             ) from exc
         raise
@@ -538,16 +544,40 @@ def _handle_weather_unavailable(
     current_gnome: gnome.WallpaperState | None,
 ) -> int:
     remaining = _grace_remaining(config, _utc_now())
-    if remaining is None:
-        return _handle_preapply_failure(exc, args, config, current_dms, current_gnome)
+    print(f"kanagawa-cat: weather unavailable: {exc}", file=sys.stderr)
+    if remaining is not None:
+        minutes = max(1, math.ceil(remaining.total_seconds() / 60))
+        print(
+            f"Weather unavailability grace period active ({minutes} minutes remaining); "
+            "current wallpaper left unchanged."
+        )
+        return 0
 
-    minutes = max(1, math.ceil(remaining.total_seconds() / 60))
-    print(f"kanagawa-cat: {exc}", file=sys.stderr)
-    print(
-        f"Weather failure grace period active ({minutes} minutes remaining); "
-        "current wallpaper left unchanged."
-    )
-    return 1
+    fallback_path = config.wallpaper_dir / WEATHER_UNAVAILABLE_WALLPAPER
+    if not fallback_path.is_file():
+        return _handle_preapply_failure(
+            RuntimeError(f"unavailable-weather fallback not found: {fallback_path}"),
+            args,
+            config,
+            current_dms,
+            current_gnome,
+        )
+
+    print(f"Unavailable-weather fallback: {fallback_path}")
+    if args.dry_run:
+        print("Dry run: unavailable-weather fallback was not applied.")
+        return 0
+
+    try:
+        _apply_wallpaper(config, fallback_path, current_dms, current_gnome)
+    except Exception as fallback_exc:  # noqa: BLE001 - final best-effort boundary
+        print(
+            f"kanagawa-cat: unable to apply unavailable-weather fallback: "
+            f"{fallback_exc}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

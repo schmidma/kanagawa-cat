@@ -6,6 +6,7 @@ import gzip
 import http.client
 import json
 import math
+import ssl
 import tempfile
 import zlib
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from pathlib import Path
 from typing import cast
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -67,7 +69,11 @@ MAX_UTC_OFFSET_SECONDS = 14 * 60 * 60
 
 
 class WeatherUnavailable(RuntimeError):
-    """Fresh weather could not be acquired or decoded."""
+    """Fresh weather could not be acquired because no connection was available."""
+
+
+class WeatherResponseError(RuntimeError):
+    """The weather service returned an unusable response."""
 
 
 class WeatherCondition(StrEnum):
@@ -585,6 +591,7 @@ def fetch_weather(
         headers={"User-Agent": user_agent, "Accept-Encoding": "gzip"},
     )
     last_error: Exception | None = None
+    last_response_error: Exception | None = None
     payload: JsonObject | None = None
     text = ""
     for _attempt in range(request_attempts):
@@ -596,25 +603,50 @@ def fetch_weather(
                     body = gzip.decompress(body)
             text = body.decode("utf-8")
             decoded = cast(object, json.loads(text))
+        except HTTPError as exc:
+            last_error = last_response_error = exc
+            continue
+        except URLError as exc:
+            last_error = exc
+            if isinstance(exc.reason, ssl.SSLError):
+                last_response_error = exc
+            continue
+        except gzip.BadGzipFile as exc:
+            last_error = last_response_error = exc
+            continue
+        except http.client.HTTPException as exc:
+            last_error = last_response_error = exc
+            continue
+        except OSError as exc:
+            last_error = exc
+            if isinstance(exc, ssl.SSLError):
+                last_response_error = exc
+            continue
         except (
-            OSError,
-            http.client.HTTPException,
             EOFError,
             zlib.error,
             UnicodeDecodeError,
             json.JSONDecodeError,
         ) as exc:
-            last_error = exc
+            last_error = last_response_error = exc
             continue
         if not isinstance(decoded, dict):
-            last_error = TypeError("Open-Meteo response was not a JSON object")
+            last_error = last_response_error = TypeError(
+                "Open-Meteo response was not a JSON object"
+            )
             continue
         payload = cast(JsonObject, decoded)
         break
     if payload is None:
-        detail = f": {last_error}" if last_error is not None else ""
+        reported_error = last_response_error or last_error
+        detail = f": {reported_error}" if reported_error is not None else ""
         attempt_label = "attempt" if request_attempts == 1 else "attempts"
-        raise WeatherUnavailable(
+        error_type = (
+            WeatherResponseError
+            if last_response_error is not None
+            else WeatherUnavailable
+        )
+        raise error_type(
             f"fresh Open-Meteo request failed after {request_attempts} "
             f"{attempt_label}{detail}"
         )

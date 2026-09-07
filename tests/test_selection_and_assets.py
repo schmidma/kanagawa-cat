@@ -1191,7 +1191,7 @@ class WallpaperAssetTests(unittest.TestCase):
         actual = {path.name for path in WALLPAPER_DIR.glob("*.png")}
         referenced = referenced_png_literals()
 
-        self.assertEqual(len(actual), 70)
+        self.assertEqual(len(actual), 71)
         self.assertEqual(referenced, actual)
 
     def test_checksum_manifest_has_exact_asset_set_and_hashes(self) -> None:

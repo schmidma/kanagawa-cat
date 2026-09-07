@@ -232,7 +232,10 @@ class CliExecutionTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.wallpapers = self.root / "wallpapers"
         self.wallpapers.mkdir()
-        (self.wallpapers / cli.INDETERMINATE_WALLPAPER).write_bytes(b"fallback")
+        (self.wallpapers / cli.INDETERMINATE_WALLPAPER).write_bytes(b"error")
+        (self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER).write_bytes(
+            b"unavailable"
+        )
         self.state = self.root / "state"
         self.config = self.root / "config.toml"
         self.config.write_text(
@@ -430,7 +433,33 @@ class CliExecutionTests(unittest.TestCase):
         set_wallpaper.assert_not_called()
         self.assertFalse(self.state.exists())
 
-    def test_fresh_fetch_failure_applies_fallback_and_is_nonzero(self) -> None:
+    def test_connection_unavailability_applies_distinct_fallback(self) -> None:
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=cli.WeatherUnavailable("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER
+        )
+        self.assertFalse(self.state.exists())
+
+    def test_missing_unavailable_fallback_uses_error_wallpaper(self) -> None:
+        (self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER).unlink()
         arguments = [
             "--config",
             str(self.config),
@@ -453,7 +482,33 @@ class CliExecutionTests(unittest.TestCase):
         set_wallpaper.assert_called_once_with(
             self.wallpapers / cli.INDETERMINATE_WALLPAPER
         )
-        self.assertFalse(self.state.exists())
+
+    def test_failed_unavailable_fallback_application_is_not_retried(self) -> None:
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=cli.WeatherUnavailable("fresh request failed"),
+            ),
+            patch(
+                "kanagawa_cat.cli.dms.set_wallpaper",
+                side_effect=RuntimeError("set failed"),
+            ) as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER
+        )
 
     def test_recent_success_graces_transient_fetch_failure(self) -> None:
         now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
@@ -477,7 +532,7 @@ class CliExecutionTests(unittest.TestCase):
         ):
             result = self._main(arguments)
 
-        self.assertNotEqual(result, 0)
+        self.assertEqual(result, 0)
         set_wallpaper.assert_not_called()
 
     def test_expired_grace_applies_fallback(self) -> None:
@@ -502,9 +557,9 @@ class CliExecutionTests(unittest.TestCase):
         ):
             result = self._main(arguments)
 
-        self.assertNotEqual(result, 0)
+        self.assertEqual(result, 0)
         set_wallpaper.assert_called_once_with(
-            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+            self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER
         )
 
     def test_disabled_grace_applies_fallback_immediately(self) -> None:
@@ -534,9 +589,9 @@ class CliExecutionTests(unittest.TestCase):
         ):
             result = self._main(arguments)
 
-        self.assertNotEqual(result, 0)
+        self.assertEqual(result, 0)
         set_wallpaper.assert_called_once_with(
-            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+            self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER
         )
 
     def test_invalid_or_future_success_marker_does_not_activate_grace(self) -> None:
@@ -565,12 +620,12 @@ class CliExecutionTests(unittest.TestCase):
                 ):
                     result = self._main(arguments)
 
-                self.assertNotEqual(result, 0)
+                self.assertEqual(result, 0)
                 set_wallpaper.assert_called_once_with(
-                    self.wallpapers / cli.INDETERMINATE_WALLPAPER
+                    self.wallpapers / cli.WEATHER_UNAVAILABLE_WALLPAPER
                 )
 
-    def test_incomplete_fresh_data_observes_grace_period(self) -> None:
+    def test_incomplete_fresh_data_bypasses_unavailability_grace(self) -> None:
         now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
         self._mark_success(now - timedelta(minutes=30))
         arguments = [
@@ -593,7 +648,9 @@ class CliExecutionTests(unittest.TestCase):
 
         self.assertNotEqual(result, 0)
         select_wallpaper.assert_not_called()
-        set_wallpaper.assert_not_called()
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
 
     def test_incomplete_fresh_data_applies_fallback_and_is_nonzero(self) -> None:
         arguments = [

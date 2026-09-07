@@ -9,7 +9,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Snow-covered daytime, dusk, and cloudy-night scenes selected from reported snow depth.
-- An indeterminate-weather wallpaper for unknown weather codes and recoverable pre-application failures.
+- A chaotic indeterminate-weather wallpaper for unknown weather codes and local pre-application or weather-response errors.
+- A missing-cat unavailable-weather wallpaper for connection-level weather failures.
 - A `kanagawa-cat --version` command.
 - A `kanagawa-cat --show-grid-cell` command that prints an OpenStreetMap link for the Open-Meteo grid cell selected for the current configuration or a supplied response.
 - Configuration for the Open-Meteo request timeout and total attempt count.
@@ -18,5 +19,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Rain, snowfall, rain-shower, cloud, fog, and mist selection now combines WMO conditions with direct measurements without downgrading reported severity.
 - Morning, golden-afternoon, and dusk periods now follow the configured location's sunrise and sunset.
-- Transient weather acquisition or response-parsing failures now preserve the current wallpaper for one hour after the last successful live update, then apply the indeterminate wallpaper; failures still return a nonzero status.
+- Connection-level weather failures now preserve the current wallpaper for one hour after the last successful live update, then apply the unavailable-weather fallback and return success.
+- HTTP, decoding, and weather-response parsing errors apply the indeterminate wallpaper and return a nonzero status.
 - An unavailable wallpaper backend now returns a nonzero status while leaving the current wallpaper unchanged.
