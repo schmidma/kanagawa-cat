@@ -11,8 +11,8 @@ SPRING_MONTHS: frozenset[int] = frozenset({3, 4, 5})
 SUMMER_MONTHS: frozenset[int] = frozenset({6, 7, 8})
 AUTUMN_MONTHS: frozenset[int] = frozenset({9, 10, 11})
 CHERRY_BLOSSOM_MONTHS: frozenset[int] = frozenset({3, 4})
-MORNING_HOURS = range(5, 10)
 LATE_AFTERNOON_HOURS = range(16, 20)
+MORNING_WINDOW = timedelta(hours=3)
 DUSK_WINDOW = timedelta(hours=1)
 
 WARM_DAY_MIN_TEMPERATURE_C = 22.0
@@ -123,8 +123,20 @@ class SelectionContext:
         return self.month in AUTUMN_MONTHS
 
     @property
+    def sunrise(self) -> datetime | None:
+        if not self.weather.sunrises:
+            return None
+        return min(
+            self.weather.sunrises,
+            key=lambda sunrise: abs(sunrise - self.selection_time),
+        )
+
+    @property
     def is_morning(self) -> bool:
-        return self.hour in MORNING_HOURS
+        sunrise = self.sunrise
+        if sunrise is None:
+            return False
+        return sunrise <= self.selection_time < sunrise + MORNING_WINDOW
 
     @property
     def is_late_afternoon(self) -> bool:

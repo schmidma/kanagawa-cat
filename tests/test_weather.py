@@ -84,6 +84,8 @@ class WeatherParsingTests(unittest.TestCase):
 
         self.assertEqual(weather.timestamp.utcoffset(), timedelta(hours=5.5))
         self.assertEqual(weather.timestamp.hour, 7)
+        self.assertEqual(len(weather.sunrises), 1)
+        self.assertEqual(weather.sunrises[0].utcoffset(), timedelta(hours=5.5))
         self.assertEqual(len(weather.sunsets), 1)
         self.assertEqual(weather.sunsets[0].utcoffset(), timedelta(hours=5.5))
 
@@ -119,21 +121,35 @@ class WeatherParsingTests(unittest.TestCase):
                     payload["utc_offset_seconds"] = value
                 parse_weather(payload)
 
-    def test_all_available_daily_sunsets_are_preserved(self) -> None:
+    def test_all_available_daily_solar_events_are_preserved(self) -> None:
         payload = weather_payload()
         payload["daily"] = {
             "time": ["2026-04-09", "2026-04-10", "2026-04-11"],
+            "sunrise": [
+                "2026-04-09T06:02",
+                "2026-04-10T06:00",
+                "2026-04-11T05:58",
+            ],
             "sunset": [
                 "2026-04-09T17:58",
                 "2026-04-10T18:00",
                 "2026-04-11T18:02",
             ],
+            "daylight_duration": [42_960.0, 43_200.0, 43_440.0],
         }
 
-        sunsets = parse_weather(payload).sunsets
+        weather = parse_weather(payload)
 
         self.assertEqual(
-            tuple(sunset.isoformat() for sunset in sunsets),
+            tuple(sunrise.isoformat() for sunrise in weather.sunrises),
+            (
+                "2026-04-09T06:02:00+02:00",
+                "2026-04-10T06:00:00+02:00",
+                "2026-04-11T05:58:00+02:00",
+            ),
+        )
+        self.assertEqual(
+            tuple(sunset.isoformat() for sunset in weather.sunsets),
             (
                 "2026-04-09T17:58:00+02:00",
                 "2026-04-10T18:00:00+02:00",
@@ -141,34 +157,112 @@ class WeatherParsingTests(unittest.TestCase):
             ),
         )
 
-    def test_previous_day_sunset_is_available_just_after_midnight(self) -> None:
+    def test_previous_day_solar_events_are_available_just_after_midnight(self) -> None:
         payload = weather_payload(current_time="2026-04-11T00:15")
         payload["daily"] = {
             "time": ["2026-04-10", "2026-04-11"],
-            "sunset": ["2026-04-10T23:30", "2026-04-11T23:31"],
+            "sunrise": ["2026-04-10T23:30", "2026-04-11T23:31"],
+            "sunset": ["2026-04-11T00:00", "2026-04-12T00:01"],
+            "daylight_duration": [1_800.0, 1_800.0],
         }
 
-        sunsets = parse_weather(payload).sunsets
+        weather = parse_weather(payload)
 
-        self.assertEqual(sunsets[0].isoformat(), "2026-04-10T23:30:00+02:00")
+        self.assertEqual(weather.sunrises[0].isoformat(), "2026-04-10T23:30:00+02:00")
+        self.assertEqual(weather.sunsets[0].isoformat(), "2026-04-11T00:00:00+02:00")
 
-    def test_missing_polar_sunset_is_supported(self) -> None:
+    def test_polar_solar_event_sentinels_are_suppressed(self) -> None:
+        for daylight_duration in (0.0, 86_400.0):
+            with self.subTest(daylight_duration=daylight_duration):
+                payload = weather_payload()
+                payload["daily"] = {
+                    "time": ["2026-04-10"],
+                    "sunrise": ["2026-04-10T00:00"],
+                    "sunset": ["2026-04-11T00:00"],
+                    "daylight_duration": [daylight_duration],
+                }
+
+                weather = parse_weather(payload)
+
+                self.assertEqual(weather.sunrises, ())
+                self.assertEqual(weather.sunsets, ())
+
+    def test_mixed_missing_solar_events_are_supported(self) -> None:
         payload = weather_payload()
         payload["daily"] = {
-            "time": ["2026-04-10"],
-            "sunset": [None],
+            "time": ["2026-04-09", "2026-04-10"],
+            "sunrise": [None, "2026-04-10T06:00"],
+            "sunset": ["2026-04-09T18:00", None],
+            "daylight_duration": [43_200.0, 43_200.0],
         }
 
-        self.assertEqual(parse_weather(payload).sunsets, ())
+        weather = parse_weather(payload)
 
-    def test_sunset_data_must_be_complete_and_valid(self) -> None:
+        self.assertEqual(len(weather.sunrises), 1)
+        self.assertEqual(len(weather.sunsets), 1)
+
+    def test_solar_event_data_must_be_complete_and_valid(self) -> None:
         invalid_daily_values = [
             {},
-            {"time": ["2026-04-10"]},
-            {"time": ["2026-04-10"], "sunset": []},
-            {"time": ["2026-04-10"], "sunset": ["invalid"]},
-            {"time": ["2026-04-10"], "sunset": ["2026-04-11T18:00"]},
-            {"time": ["2026-04-09"], "sunset": ["2026-04-09T18:00"]},
+            {
+                "time": ["2026-04-10"],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [43_200.0],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": [],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [43_200.0],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["invalid"],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [43_200.0],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["2026-04-12T06:00"],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [43_200.0],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["2026-04-10T06:00"],
+                "sunset": [],
+                "daylight_duration": [43_200.0],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["2026-04-10T06:00"],
+                "sunset": ["invalid"],
+                "daylight_duration": [43_200.0],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["2026-04-10T06:00"],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["2026-04-10T06:00"],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [-0.01],
+            },
+            {
+                "time": ["2026-04-10"],
+                "sunrise": ["2026-04-10T06:00"],
+                "sunset": ["2026-04-10T18:00"],
+                "daylight_duration": [86_400.01],
+            },
+            {
+                "time": ["2026-04-09"],
+                "sunrise": ["2026-04-09T06:00"],
+                "sunset": ["2026-04-09T18:00"],
+                "daylight_duration": [43_200.0],
+            },
         ]
 
         for daily in invalid_daily_values:
@@ -177,10 +271,10 @@ class WeatherParsingTests(unittest.TestCase):
                 payload["daily"] = daily
                 parse_weather(payload)
 
-    def test_query_requests_daily_sunset(self) -> None:
+    def test_query_requests_daily_solar_events(self) -> None:
         query = open_meteo_query("1", "2", None, 3.0)
 
-        self.assertIn("daily=sunset", query)
+        self.assertIn("daily=sunrise%2Csunset%2Cdaylight_duration", query)
         self.assertIn("past_days=1", query)
 
     def test_rain_and_showers_inside_trailing_window_are_recent(self) -> None:

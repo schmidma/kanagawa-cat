@@ -21,6 +21,8 @@ SELECTION_SOURCE = PROJECT_ROOT / "src/kanagawa_cat/selection.py"
 def make_weather(
     *,
     timestamp: datetime | None = None,
+    sunrise: datetime | None = None,
+    sunrises: tuple[datetime, ...] | None = None,
     sunset: datetime | None = None,
     sunsets: tuple[datetime, ...] | None = None,
     code: int = 0,
@@ -44,6 +46,9 @@ def make_weather(
         raw_code=code,
         condition=weather_code_condition(code),
         is_day=is_day,
+        sunrises=(
+            (sunrise,) if sunrises is None and sunrise is not None else sunrises or ()
+        ),
         sunsets=(sunset,) if sunsets is None and sunset is not None else sunsets or (),
         temp=temp,
         cloud=cloud,
@@ -89,7 +94,8 @@ class SelectionTests(unittest.TestCase):
             (
                 "spring morning",
                 make_weather(
-                    timestamp=datetime.fromisoformat("2026-04-10T08:00+09:00")
+                    timestamp=datetime.fromisoformat("2026-04-10T08:00+09:00"),
+                    sunrise=datetime.fromisoformat("2026-04-10T06:00+09:00"),
                 ),
                 "sunny-fresh-morning.png",
             ),
@@ -577,11 +583,23 @@ class SelectionTests(unittest.TestCase):
         night = datetime.fromisoformat("2026-07-10T01:00+09:00")
         cases = [
             (
-                make_weather(timestamp=morning, code=3, low_cloud=85.0, humidity=92.0),
+                make_weather(
+                    timestamp=morning,
+                    sunrise=morning,
+                    code=3,
+                    low_cloud=85.0,
+                    humidity=92.0,
+                ),
                 "pale-misty-morning.png",
             ),
             (
-                make_weather(timestamp=morning, code=3, low_cloud=84.99, humidity=92.0),
+                make_weather(
+                    timestamp=morning,
+                    sunrise=morning,
+                    code=3,
+                    low_cloud=84.99,
+                    humidity=92.0,
+                ),
                 "cloudy-overcast-day.png",
             ),
             (make_weather(code=51, low_cloud=75.0), "low-clouds-drizzle-day.png"),
@@ -621,13 +639,18 @@ class SelectionTests(unittest.TestCase):
         cases = [
             (
                 "dense visibility boundary",
-                make_weather(timestamp=morning, visibility_m=1_000.0),
+                make_weather(
+                    timestamp=morning,
+                    sunrise=morning,
+                    visibility_m=1_000.0,
+                ),
                 "dense-fog-day.png",
             ),
             (
                 "partly cloudy above dense boundary",
                 make_weather(
                     timestamp=morning,
+                    sunrise=morning,
                     code=2,
                     visibility_m=1_000.01,
                 ),
@@ -635,18 +658,27 @@ class SelectionTests(unittest.TestCase):
             ),
             (
                 "mist visibility boundary",
-                make_weather(timestamp=morning, visibility_m=5_000.0),
+                make_weather(
+                    timestamp=morning,
+                    sunrise=morning,
+                    visibility_m=5_000.0,
+                ),
                 "pale-misty-morning.png",
             ),
             (
                 "above mist visibility boundary",
-                make_weather(timestamp=morning, visibility_m=5_000.01),
+                make_weather(
+                    timestamp=morning,
+                    sunrise=morning,
+                    visibility_m=5_000.01,
+                ),
                 "sunny-morning.png",
             ),
             (
                 "visibility precedes recent rain",
                 make_weather(
                     timestamp=morning,
+                    sunrise=morning,
                     visibility_m=4_000.0,
                     rain_recently=True,
                 ),
@@ -687,6 +719,7 @@ class SelectionTests(unittest.TestCase):
                 "clear WMO upgrades to overcast mist fallback",
                 make_weather(
                     timestamp=morning,
+                    sunrise=morning,
                     low_cloud=90.0,
                     humidity=92.0,
                 ),
@@ -696,6 +729,7 @@ class SelectionTests(unittest.TestCase):
                 "partly cloudy WMO upgrades to overcast mist fallback",
                 make_weather(
                     timestamp=morning,
+                    sunrise=morning,
                     code=2,
                     cloud=50.0,
                     low_cloud=90.0,
@@ -707,6 +741,7 @@ class SelectionTests(unittest.TestCase):
                 "overcast morning uses mist proxy",
                 make_weather(
                     timestamp=morning,
+                    sunrise=morning,
                     code=3,
                     low_cloud=85.0,
                     humidity=92.0,
@@ -717,6 +752,7 @@ class SelectionTests(unittest.TestCase):
                 "unknown morning uses fog proxy",
                 make_weather(
                     timestamp=morning,
+                    sunrise=morning,
                     code=123,
                     low_cloud=90.0,
                     humidity=92.0,
@@ -1025,6 +1061,36 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
+    def test_sunrise_defines_exact_three_hour_morning_window(self) -> None:
+        sunrise = datetime.fromisoformat("2026-04-10T06:30+09:00")
+        weather = make_weather(timestamp=sunrise, sunrise=sunrise)
+        cases = [
+            (datetime.fromisoformat("2026-04-10T06:29+09:00"), False),
+            (datetime.fromisoformat("2026-04-10T06:30+09:00"), True),
+            (datetime.fromisoformat("2026-04-10T09:29+09:00"), True),
+            (datetime.fromisoformat("2026-04-10T09:30+09:00"), False),
+        ]
+
+        for selection_time, expected in cases:
+            with self.subTest(selection_time=selection_time):
+                context = SelectionContext.from_weather(weather, selection_time)
+                self.assertIs(context.is_morning, expected)
+
+    def test_morning_window_can_cross_midnight(self) -> None:
+        sunrise = datetime.fromisoformat("2026-04-10T23:30+09:00")
+        timestamp = datetime.fromisoformat("2026-04-11T00:15+09:00")
+        context = SelectionContext.from_weather(
+            make_weather(timestamp=timestamp, sunrise=sunrise)
+        )
+
+        self.assertTrue(context.is_morning)
+
+    def test_missing_sunrise_disables_morning_selection(self) -> None:
+        timestamp = datetime.fromisoformat("2026-04-10T08:00+09:00")
+        context = SelectionContext.from_weather(make_weather(timestamp=timestamp))
+
+        self.assertFalse(context.is_morning)
+
     def test_sunset_defines_exact_dusk_window(self) -> None:
         sunset = datetime.fromisoformat("2026-04-10T18:30+09:00")
         weather = make_weather(timestamp=sunset, sunset=sunset)
@@ -1087,20 +1153,26 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(context.selection_time.utcoffset(), timedelta(hours=9))
         self.assertTrue(context.is_dusk)
 
-    def test_override_uses_nearest_available_sunset(self) -> None:
+    def test_override_uses_nearest_available_solar_events(self) -> None:
         weather_time = datetime.fromisoformat("2026-04-10T12:00+09:00")
+        first_sunrise = datetime.fromisoformat("2026-04-10T06:00+09:00")
+        second_sunrise = datetime.fromisoformat("2026-04-11T06:02+09:00")
         first_sunset = datetime.fromisoformat("2026-04-10T18:00+09:00")
         second_sunset = datetime.fromisoformat("2026-04-11T18:02+09:00")
         weather = make_weather(
             timestamp=weather_time,
+            sunrises=(first_sunrise, second_sunrise),
             sunsets=(first_sunset, second_sunset),
         )
 
-        context = SelectionContext.from_weather(weather, second_sunset)
+        morning_context = SelectionContext.from_weather(weather, second_sunrise)
+        dusk_context = SelectionContext.from_weather(weather, second_sunset)
 
-        self.assertEqual(context.sunset, second_sunset)
-        self.assertTrue(context.is_dusk)
-        self.assertEqual(select_wallpaper(context), "warm-dusk.png")
+        self.assertEqual(morning_context.sunrise, second_sunrise)
+        self.assertTrue(morning_context.is_morning)
+        self.assertEqual(dusk_context.sunset, second_sunset)
+        self.assertTrue(dusk_context.is_dusk)
+        self.assertEqual(select_wallpaper(dusk_context), "warm-dusk.png")
 
     def test_daylight_comes_from_weather_even_with_override(self) -> None:
         weather = make_weather(is_day=False)

@@ -152,6 +152,7 @@ class Weather:
     raw_code: int
     condition: WeatherCondition
     is_day: bool
+    sunrises: tuple[datetime, ...]
     sunsets: tuple[datetime, ...]
     temp: float
     cloud: float
@@ -333,19 +334,28 @@ def _hourly_times(payload: JsonObject) -> list[datetime]:
     return result
 
 
-def available_sunsets(payload: JsonObject, timestamp: datetime) -> tuple[datetime, ...]:
+def available_solar_events(
+    payload: JsonObject, timestamp: datetime, event_name: str
+) -> tuple[datetime, ...]:
     daily = required_json_object(
         payload, "daily", "Open-Meteo payload has no daily object"
     )
     dates = json_array(daily.get("time"))
     if dates is None:
         raise ValueError("Open-Meteo daily object has no time array")
-    sunsets = json_array(daily.get("sunset"))
-    if sunsets is None:
-        raise ValueError("Open-Meteo daily object has no sunset array")
-    if len(sunsets) != len(dates):
+    events = json_array(daily.get(event_name))
+    if events is None:
+        raise ValueError(f"Open-Meteo daily object has no {event_name} array")
+    daylight_durations = json_array(daily.get("daylight_duration"))
+    if daylight_durations is None:
+        raise ValueError("Open-Meteo daily object has no daylight_duration array")
+    if len(events) != len(dates):
         raise ValueError(
-            "Open-Meteo daily time and sunset arrays must be the same length"
+            f"Open-Meteo daily time and {event_name} arrays must be the same length"
+        )
+    if len(daylight_durations) != len(dates):
+        raise ValueError(
+            "Open-Meteo daily time and daylight_duration arrays must be the same length"
         )
 
     current_date = timestamp.strftime("%Y-%m-%d")
@@ -353,26 +363,52 @@ def available_sunsets(payload: JsonObject, timestamp: datetime) -> tuple[datetim
     candidates: list[datetime] = []
     offset = required_utc_offset_seconds(payload)
     for index, date_value in enumerate(dates):
-        if date_value == current_date:
-            has_current_date = True
-        sunset_value = sunsets[index]
-        if sunset_value is None:
-            continue
-        if not isinstance(sunset_value, str) or not sunset_value:
+        if not isinstance(date_value, str):
             raise ValueError(
-                f"Open-Meteo field daily.sunset[{index}] must be a local timestamp"
+                f"Open-Meteo field daily.time[{index}] must be a local date"
             )
         try:
-            sunset = parse_local_open_meteo_timestamp(sunset_value, offset)
+            daily_date = datetime.strptime(date_value, "%Y-%m-%d").date()
+            if daily_date.strftime("%Y-%m-%d") != date_value:
+                raise ValueError("date is not in canonical Open-Meteo format")
         except ValueError as exc:
             raise ValueError(
-                f"Open-Meteo field daily.sunset[{index}] must be a valid local timestamp"
+                f"Open-Meteo field daily.time[{index}] must be a valid local date"
             ) from exc
-        if not isinstance(date_value, str) or sunset.strftime("%Y-%m-%d") != date_value:
+        if date_value == current_date:
+            has_current_date = True
+
+        daylight_duration = required_number(
+            daylight_durations[index], f"daily.daylight_duration[{index}]"
+        )
+        if not 0 <= daylight_duration <= 24 * 60 * 60:
             raise ValueError(
-                f"Open-Meteo field daily.sunset[{index}] must match daily.time[{index}]"
+                f"Open-Meteo field daily.daylight_duration[{index}] is outside day range"
             )
-        candidates.append(sunset)
+
+        event_value = events[index]
+        if event_value is None:
+            continue
+        if not isinstance(event_value, str) or not event_value:
+            raise ValueError(
+                f"Open-Meteo field daily.{event_name}[{index}] must be a local timestamp"
+            )
+        try:
+            event = parse_local_open_meteo_timestamp(event_value, offset)
+        except ValueError as exc:
+            raise ValueError(
+                f"Open-Meteo field daily.{event_name}[{index}] must be a valid "
+                "local timestamp"
+            ) from exc
+        event_day_offset = (event.date() - daily_date).days
+        if event_day_offset not in {0, 1}:
+            raise ValueError(
+                f"Open-Meteo field daily.{event_name}[{index}] must fall on "
+                f"daily.time[{index}] or the following date"
+            )
+        if daylight_duration in {0, 24 * 60 * 60}:
+            continue
+        candidates.append(event)
 
     if not has_current_date:
         raise ValueError(f"Open-Meteo daily.time has no current date {current_date}")
@@ -469,7 +505,8 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Weathe
         raw_code=raw_code,
         condition=weather_code_condition(raw_code),
         is_day=is_day,
-        sunsets=available_sunsets(payload, timestamp),
+        sunrises=available_solar_events(payload, timestamp, "sunrise"),
+        sunsets=available_solar_events(payload, timestamp, "sunset"),
         temp=required_number(current.get("temperature_2m"), "current.temperature_2m"),
         cloud=required_number(current.get("cloud_cover"), "current.cloud_cover"),
         low_cloud=required_hourly_number(hourly, hourly_index, "cloud_cover_low"),
@@ -515,7 +552,7 @@ def open_meteo_query(
         "past_days": "1",
         "current": ",".join(OPEN_METEO_CURRENT_FIELDS),
         "hourly": ",".join(OPEN_METEO_HOURLY_FIELDS),
-        "daily": "sunset",
+        "daily": "sunrise,sunset,daylight_duration",
     }
     if altitude is not None:
         parameters["elevation"] = altitude

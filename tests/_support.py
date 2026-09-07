@@ -48,7 +48,9 @@ def weather_payload(
         "current": current,
         "daily": {
             "time": [current_time[:10]],
+            "sunrise": [f"{current_time[:10]}T06:00"],
             "sunset": [f"{current_time[:10]}T18:00"],
+            "daylight_duration": [43_200.0],
         },
         "hourly": hourly
         or {

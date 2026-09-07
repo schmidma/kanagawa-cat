@@ -235,9 +235,16 @@ def print_diagnostics(weather: Weather, context: SelectionContext, pick: str) ->
         f"Selection time: {_format_weather_time(context.selection_time)} "
         f"(month={context.month} hour={context.hour} day-of-year={context.doy})"
     )
+    print(f"Morning: {'yes' if context.is_morning else 'no'}")
     print(f"Dusk: {'yes' if context.is_dusk else 'no'}")
     print(f"WMO code / condition: {raw_code} / {weather.condition}")
     print(f"Daylight: {daylight}")
+    sunrise = (
+        "none (Open-Meteo)"
+        if context.sunrise is None
+        else _format_weather_time(context.sunrise)
+    )
+    print(f"Nearest sunrise: {sunrise}")
     sunset = (
         "none (Open-Meteo)"
         if context.sunset is None
