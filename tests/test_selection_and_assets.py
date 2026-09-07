@@ -850,6 +850,78 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
+    def test_wmo_rain_shower_intensity_is_a_minimum_measurements_can_upgrade(
+        self,
+    ) -> None:
+        night = datetime.fromisoformat("2026-06-10T01:00+09:00")
+        dusk = datetime.fromisoformat("2026-06-10T20:00+09:00")
+        cases = [
+            (
+                "slight shower below heavy boundary",
+                make_weather(code=80, showers=1.7999),
+                "rain-shower-day.png",
+            ),
+            (
+                "slight shower upgraded by precipitation",
+                make_weather(code=80, precip=1.8),
+                "violent-rain-shower-day.png",
+            ),
+            (
+                "moderate shower upgraded by rain",
+                make_weather(code=81, rain=1.8),
+                "violent-rain-shower-day.png",
+            ),
+            (
+                "moderate shower upgraded by showers",
+                make_weather(code=81, showers=1.8),
+                "violent-rain-shower-day.png",
+            ),
+            (
+                "violent WMO minimum",
+                make_weather(code=82),
+                "violent-rain-shower-day.png",
+            ),
+            (
+                "night below heavy boundary",
+                make_weather(
+                    timestamp=night,
+                    code=80,
+                    is_day=False,
+                    showers=1.7999,
+                ),
+                "rain-shower-night.png",
+            ),
+            (
+                "night upgraded at heavy boundary",
+                make_weather(
+                    timestamp=night,
+                    code=80,
+                    is_day=False,
+                    showers=1.8,
+                ),
+                "violent-rain-shower-night.png",
+            ),
+            (
+                "violent WMO night minimum",
+                make_weather(timestamp=night, code=82, is_day=False),
+                "violent-rain-shower-night.png",
+            ),
+            (
+                "dusk retains contextual artwork",
+                make_weather(
+                    timestamp=dusk,
+                    sunset=dusk,
+                    code=80,
+                    showers=1.8,
+                ),
+                "rainy-dusk.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
     def test_unknown_wmo_always_selects_indeterminate_wallpaper(self) -> None:
         night = datetime.fromisoformat("2026-06-10T01:00+09:00")
         cases = [

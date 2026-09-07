@@ -408,6 +408,8 @@ def _select_day(context: SelectionContext) -> str:
         return "icy-rain-overcast-day.png"
 
     if condition is WeatherCondition.RAIN_SHOWERS:
+        if _measured_precip_intensity_mm(weather) >= HEAVY_RAIN_MIN_MM:
+            return "violent-rain-shower-day.png"
         return "rain-shower-day.png"
 
     if condition is WeatherCondition.VIOLENT_RAIN_SHOWERS:
@@ -486,6 +488,8 @@ def _select_night(context: SelectionContext) -> str:
         return "freezing-rain-night.png"
 
     if condition is WeatherCondition.RAIN_SHOWERS:
+        if _measured_precip_intensity_mm(weather) >= HEAVY_RAIN_MIN_MM:
+            return "violent-rain-shower-night.png"
         return "rain-shower-night.png"
 
     if condition is WeatherCondition.VIOLENT_RAIN_SHOWERS:
