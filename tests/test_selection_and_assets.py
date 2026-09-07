@@ -463,7 +463,7 @@ class SelectionTests(unittest.TestCase):
                     snowfall_cm=0.2,
                     snow_depth_m=0.01,
                 ),
-                "light-snow-day.png",
+                "bright-snowfall-day.png",
             ),
         ]
 
@@ -814,15 +814,107 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
-    def test_snowfall_intensity_boundaries(self) -> None:
+    def test_wmo_snow_intensity_is_a_minimum_measurements_can_upgrade(self) -> None:
+        night = datetime.fromisoformat("2026-01-10T01:00+09:00")
         cases = [
-            (make_weather(code=73, snowfall_cm=0.8), "heavy-snow-day.png"),
-            (make_weather(code=73, snowfall_cm=0.2), "light-snow-day.png"),
-            (make_weather(code=73, snowfall_cm=0.21), "bright-snowfall-day.png"),
+            (
+                "slight at light boundary",
+                make_weather(code=71, snowfall_cm=0.2),
+                "light-snow-day.png",
+            ),
+            (
+                "slight upgraded above light boundary",
+                make_weather(code=71, snowfall_cm=0.2001),
+                "bright-snowfall-day.png",
+            ),
+            (
+                "moderate WMO minimum",
+                make_weather(code=73, snowfall_cm=0.1),
+                "bright-snowfall-day.png",
+            ),
+            (
+                "moderate upgraded at heavy boundary",
+                make_weather(code=73, snowfall_cm=0.8),
+                "heavy-snow-day.png",
+            ),
+            (
+                "heavy WMO minimum",
+                make_weather(code=75),
+                "heavy-snow-day.png",
+            ),
+            (
+                "slight night",
+                make_weather(
+                    timestamp=night,
+                    code=71,
+                    is_day=False,
+                    snowfall_cm=0.79,
+                ),
+                "snowing-night.png",
+            ),
+            (
+                "slight night upgraded to heavy",
+                make_weather(
+                    timestamp=night,
+                    code=71,
+                    is_day=False,
+                    snowfall_cm=0.8,
+                ),
+                "heavy-snow-night.png",
+            ),
+            (
+                "heavy WMO night minimum",
+                make_weather(timestamp=night, code=75, is_day=False),
+                "heavy-snow-night.png",
+            ),
         ]
 
-        for weather, expected in cases:
-            with self.subTest(expected=expected):
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_unknown_wmo_uses_consistent_measured_snowfall_tiers(self) -> None:
+        night = datetime.fromisoformat("2026-01-10T01:00+09:00")
+        cases = [
+            (
+                "light boundary",
+                make_weather(code=123, snowfall_cm=0.2),
+                "light-snow-day.png",
+            ),
+            (
+                "above light boundary",
+                make_weather(code=123, snowfall_cm=0.2001),
+                "bright-snowfall-day.png",
+            ),
+            (
+                "heavy boundary",
+                make_weather(code=123, snowfall_cm=0.8),
+                "heavy-snow-day.png",
+            ),
+            (
+                "night below heavy boundary",
+                make_weather(
+                    timestamp=night,
+                    code=123,
+                    is_day=False,
+                    snowfall_cm=0.7999,
+                ),
+                "snowing-night.png",
+            ),
+            (
+                "night heavy boundary",
+                make_weather(
+                    timestamp=night,
+                    code=123,
+                    is_day=False,
+                    snowfall_cm=0.8,
+                ),
+                "heavy-snow-night.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
     def test_month_day_end_hours_define_exact_dusk_window(self) -> None:

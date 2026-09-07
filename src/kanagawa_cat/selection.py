@@ -54,7 +54,7 @@ WMO_DENSE_DRIZZLE_CODE = 55
 WMO_SLIGHT_RAIN_CODE = 61
 WMO_MODERATE_RAIN_CODE = 63
 WMO_HEAVY_RAIN_CODE = 65
-WMO_SLIGHT_SNOW_CODE = 71
+WMO_MODERATE_SNOW_CODE = 73
 WMO_HEAVY_SNOW_CODE = 75
 WMO_SLIGHT_HAIL_THUNDERSTORM_CODE = 96
 
@@ -392,9 +392,9 @@ def _select_day(context: SelectionContext) -> str:
     if condition is WeatherCondition.SNOW:
         if code == WMO_HEAVY_SNOW_CODE or weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
             return "heavy-snow-day.png"
-        if code == WMO_SLIGHT_SNOW_CODE or weather.snowfall_cm <= LIGHT_SNOW_MAX_CM:
-            return "light-snow-day.png"
-        return "bright-snowfall-day.png"
+        if code == WMO_MODERATE_SNOW_CODE or weather.snowfall_cm > LIGHT_SNOW_MAX_CM:
+            return "bright-snowfall-day.png"
+        return "light-snow-day.png"
 
     if condition is WeatherCondition.SNOW_GRAINS:
         return "snow-grains-day.png"
@@ -403,6 +403,10 @@ def _select_day(context: SelectionContext) -> str:
         return "snow-shower-day.png"
 
     # Unknown-code fallbacks preserve measured-weather precedence.
+    if weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
+        return "heavy-snow-day.png"
+    if weather.snowfall_cm > LIGHT_SNOW_MAX_CM:
+        return "bright-snowfall-day.png"
     if weather.snowfall_cm > 0:
         return "light-snow-day.png"
     measured_intensity = _measured_precip_intensity_mm(weather)
@@ -495,6 +499,8 @@ def _select_night(context: SelectionContext) -> str:
         return "snow-shower-night.png"
 
     # Unknown-code fallbacks preserve measured-weather precedence.
+    if weather.snowfall_cm >= HEAVY_SNOW_MIN_CM:
+        return "heavy-snow-night.png"
     if weather.snowfall_cm > 0:
         return "snowing-night.png"
     measured_intensity = _measured_precip_intensity_mm(weather)
