@@ -66,6 +66,10 @@ HOURLY_MATCH_TOLERANCE_SECONDS = 90 * 60
 MAX_UTC_OFFSET_SECONDS = 14 * 60 * 60
 
 
+class WeatherUnavailable(RuntimeError):
+    """Fresh weather could not be acquired or decoded."""
+
+
 class WeatherCondition(StrEnum):
     """Fine-grained weather conditions derived from Open-Meteo WMO codes."""
 
@@ -610,7 +614,7 @@ def fetch_weather(
     if payload is None:
         detail = f": {last_error}" if last_error is not None else ""
         attempt_label = "attempt" if request_attempts == 1 else "attempts"
-        raise RuntimeError(
+        raise WeatherUnavailable(
             f"fresh Open-Meteo request failed after {request_attempts} "
             f"{attempt_label}{detail}"
         )

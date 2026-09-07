@@ -17,5 +17,5 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Rain, snowfall, rain-shower, cloud, fog, and mist selection now combines WMO conditions with direct measurements without downgrading reported severity.
 - Morning, golden-afternoon, and dusk periods now follow the configured location's sunrise and sunset.
-- Weather acquisition, parsing, or selection failures now apply the indeterminate wallpaper when the backend is available and return a nonzero status.
+- Transient weather acquisition or response-parsing failures now preserve the current wallpaper for one hour after the last successful live update, then apply the indeterminate wallpaper; failures still return a nonzero status.
 - An unavailable wallpaper backend now returns a nonzero status while leaving the current wallpaper unchanged.

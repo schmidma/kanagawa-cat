@@ -7,6 +7,7 @@ import io
 import os
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,6 +33,7 @@ longitude = 2.5
 altitude = 30
 [weather]
 recent_rain_hours = 4.5
+failure_grace_hours = 2
 request_timeout_seconds = 20
 request_attempts = 4
 [paths]
@@ -55,6 +57,7 @@ state_dir = "~/from-toml/state"
                 "KANAGAWA_CAT_LATITUDE": "3.75",
                 "KANAGAWA_CAT_ALTITUDE": "40",
                 "KANAGAWA_CAT_RECENT_RAIN_HOURS": "6",
+                "KANAGAWA_CAT_FAILURE_GRACE_HOURS": "0.5",
                 "KANAGAWA_CAT_REQUEST_TIMEOUT_SECONDS": "7.5",
                 "KANAGAWA_CAT_REQUEST_ATTEMPTS": "2",
                 "KANAGAWA_CAT_WALLPAPER_DIR": str(root / "env-wallpapers"),
@@ -69,6 +72,7 @@ state_dir = "~/from-toml/state"
         self.assertEqual(config.longitude, "2.5")
         self.assertEqual(config.altitude, "40")
         self.assertEqual(config.recent_rain_hours, 6.0)
+        self.assertEqual(config.failure_grace_hours, 0.5)
         self.assertEqual(config.request_timeout_seconds, 7.5)
         self.assertEqual(config.request_attempts, 2)
         self.assertEqual(config.wallpaper_dir, root / "env-wallpapers")
@@ -107,10 +111,14 @@ state_dir = "~/from-toml/state"
             config_path.write_text("", encoding="utf-8")
             with patch.dict(os.environ, {}, clear=True):
                 config = cli.load_config(args)
+            self.assertEqual(config.failure_grace_hours, 1.0)
             self.assertEqual(config.request_timeout_seconds, 12.0)
             self.assertEqual(config.request_attempts, 3)
 
             cases = (
+                ("failure_grace_hours = -1", "non-negative"),
+                ("failure_grace_hours = 25", "at most 24"),
+                ("failure_grace_hours = nan", "finite"),
                 ("request_timeout_seconds = 0", "greater than 0"),
                 ("request_timeout_seconds = 61", "at most 60"),
                 ("request_timeout_seconds = nan", "finite"),
@@ -135,6 +143,7 @@ state_dir = "~/from-toml/state"
             longitude=None,
             altitude=None,
             recent_rain_hours=3.0,
+            failure_grace_hours=1.0,
             request_timeout_seconds=12.0,
             request_attempts=3,
             wallpaper_dir=Path("wallpapers"),
@@ -164,6 +173,7 @@ state_dir = "~/from-toml/state"
             longitude="2",
             altitude=None,
             recent_rain_hours=3.0,
+            failure_grace_hours=1.0,
             request_timeout_seconds=7.5,
             request_attempts=2,
             wallpaper_dir=Path("wallpapers"),
@@ -214,6 +224,13 @@ class CliExecutionTests(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             return cli.main(arguments)
+
+    def _mark_success(self, timestamp: datetime) -> None:
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "last-successful-update").write_text(
+            timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z") + "\n",
+            encoding="utf-8",
+        )
 
     def test_dry_run_fixture_makes_no_state_or_dms_writes(self) -> None:
         (self.wallpapers / "pick.png").write_bytes(b"fixture")
@@ -307,7 +324,7 @@ class CliExecutionTests(unittest.TestCase):
             patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
             patch(
                 "kanagawa_cat.cli.fetch_weather",
-                side_effect=RuntimeError("fresh request failed"),
+                side_effect=cli.WeatherUnavailable("fresh request failed"),
             ),
             patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
         ):
@@ -318,6 +335,146 @@ class CliExecutionTests(unittest.TestCase):
             self.wallpapers / cli.INDETERMINATE_WALLPAPER
         )
         self.assertFalse(self.state.exists())
+
+    def test_recent_success_graces_transient_fetch_failure(self) -> None:
+        now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+        self._mark_success(now - timedelta(minutes=30))
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli._utc_now", return_value=now),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=cli.WeatherUnavailable("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_not_called()
+
+    def test_expired_grace_applies_fallback(self) -> None:
+        now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+        self._mark_success(now - timedelta(hours=1))
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli._utc_now", return_value=now),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=cli.WeatherUnavailable("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
+
+    def test_disabled_grace_applies_fallback_immediately(self) -> None:
+        self.config.write_text(
+            "[location]\nlatitude = 1\nlongitude = 2\n"
+            "[weather]\nfailure_grace_hours = 0\n",
+            encoding="utf-8",
+        )
+        now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+        self._mark_success(now)
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli._utc_now", return_value=now),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                side_effect=cli.WeatherUnavailable("fresh request failed"),
+            ),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(
+            self.wallpapers / cli.INDETERMINATE_WALLPAPER
+        )
+
+    def test_invalid_or_future_success_marker_does_not_activate_grace(self) -> None:
+        now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        marker = self.state / "last-successful-update"
+        for marker_text in ("invalid\n", "2026-04-10T12:01:00Z\n"):
+            with self.subTest(marker=marker_text.strip()):
+                self.state.mkdir(parents=True, exist_ok=True)
+                marker.write_text(marker_text, encoding="utf-8")
+                with (
+                    patch("kanagawa_cat.cli._utc_now", return_value=now),
+                    patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+                    patch(
+                        "kanagawa_cat.cli.fetch_weather",
+                        side_effect=cli.WeatherUnavailable("fresh request failed"),
+                    ),
+                    patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+                ):
+                    result = self._main(arguments)
+
+                self.assertNotEqual(result, 0)
+                set_wallpaper.assert_called_once_with(
+                    self.wallpapers / cli.INDETERMINATE_WALLPAPER
+                )
+
+    def test_incomplete_fresh_data_observes_grace_period(self) -> None:
+        now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+        self._mark_success(now - timedelta(minutes=30))
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        incomplete = {"current": {"time": "2026-04-10T12:30", "is_day": 1}}
+        with (
+            patch("kanagawa_cat.cli._utc_now", return_value=now),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch("kanagawa_cat.cli.fetch_weather", return_value=incomplete),
+            patch("kanagawa_cat.cli.select_wallpaper") as select_wallpaper,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        select_wallpaper.assert_not_called()
+        set_wallpaper.assert_not_called()
 
     def test_incomplete_fresh_data_applies_fallback_and_is_nonzero(self) -> None:
         arguments = [
@@ -365,6 +522,7 @@ class CliExecutionTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_missing_selected_asset_applies_fallback_before_mutation(self) -> None:
+        self._mark_success(datetime(2026, 4, 10, 12, 0, tzinfo=UTC))
         arguments = [
             "--json-file",
             str(FIXTURE),
@@ -388,6 +546,7 @@ class CliExecutionTests(unittest.TestCase):
         )
 
     def test_indeterminate_selection_applies_fallback_and_is_nonzero(self) -> None:
+        self._mark_success(datetime(2026, 4, 10, 12, 0, tzinfo=UTC))
         fallback_path = self.wallpapers / cli.INDETERMINATE_WALLPAPER
         arguments = [
             "--json-file",
@@ -588,6 +747,75 @@ class CliExecutionTests(unittest.TestCase):
 
         self.assertNotEqual(result, 0)
         set_wallpaper.assert_called_once_with(selected_path)
+
+    def test_successful_live_update_records_grace_marker(self) -> None:
+        selected_path = self.wallpapers / "pick.png"
+        selected_path.write_bytes(b"fixture")
+        now = datetime(2026, 4, 10, 12, 0, tzinfo=UTC)
+        payload = cli.read_json_object(FIXTURE, "invalid fixture")
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli._utc_now", return_value=now),
+            patch("kanagawa_cat.cli.fetch_weather", return_value=payload),
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+        ):
+            result = self._main(arguments)
+
+        self.assertEqual(result, 0)
+        set_wallpaper.assert_called_once_with(selected_path)
+        self.assertEqual(
+            (self.state / "last-successful-update").read_text(encoding="utf-8"),
+            "2026-04-10T12:00:00Z\n",
+        )
+
+    def test_success_marker_failure_does_not_apply_fallback(self) -> None:
+        selected_path = self.wallpapers / "pick.png"
+        selected_path.write_bytes(b"fixture")
+        payload = cli.read_json_object(FIXTURE, "invalid fixture")
+        arguments = [
+            "--config",
+            str(self.config),
+            "--wallpaper-dir",
+            str(self.wallpapers),
+            "--state-dir",
+            str(self.state),
+        ]
+        with (
+            patch("kanagawa_cat.cli.fetch_weather", return_value=payload),
+            patch("kanagawa_cat.cli.select_wallpaper", return_value="pick.png"),
+            patch("kanagawa_cat.cli.dms.get_wallpaper", return_value="old.png"),
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_wallpaper,
+            patch(
+                "kanagawa_cat.cli._record_success",
+                side_effect=OSError("state unavailable"),
+            ),
+        ):
+            result = self._main(arguments)
+
+        self.assertNotEqual(result, 0)
+        set_wallpaper.assert_called_once_with(selected_path)
+
+    def test_atomic_marker_failure_preserves_previous_success(self) -> None:
+        marker = self.state / "last-successful-update"
+        self._mark_success(datetime(2026, 4, 10, 11, 0, tzinfo=UTC))
+
+        with (
+            patch.object(Path, "replace", side_effect=OSError("replace failed")),
+            self.assertRaisesRegex(OSError, "replace failed"),
+        ):
+            cli._record_success(marker, datetime(2026, 4, 10, 12, 0, tzinfo=UTC))
+
+        self.assertEqual(marker.read_text(encoding="utf-8"), "2026-04-10T11:00:00Z\n")
+        self.assertEqual(list(self.state.iterdir()), [marker])
 
     def test_gnome_applies_selected_wallpaper(self) -> None:
         self.config.write_text(

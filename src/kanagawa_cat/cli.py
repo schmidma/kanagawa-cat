@@ -6,9 +6,10 @@ import argparse
 import math
 import os
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, cast
 
@@ -21,6 +22,7 @@ from .weather import (
     MAX_REQUEST_TIMEOUT_SECONDS,
     JsonObject,
     Weather,
+    WeatherUnavailable,
     fetch_weather,
     parse_timestamp,
     parse_weather,
@@ -30,6 +32,8 @@ from .weather import (
 DEFAULT_USER_AGENT = (
     f"kanagawa-cat/{__version__} (+https://github.com/schmidma/kanagawa-cat)"
 )
+DEFAULT_FAILURE_GRACE_HOURS = 1.0
+MAX_FAILURE_GRACE_HOURS = 24.0
 CONFIG_SUBDIR = "kanagawa-cat"
 type WallpaperBackend = Literal["dms", "gnome"]
 
@@ -41,6 +45,7 @@ class Config:
     longitude: str | None
     altitude: str | None
     recent_rain_hours: float
+    failure_grace_hours: float
     request_timeout_seconds: float
     request_attempts: int
     wallpaper_dir: Path
@@ -50,6 +55,10 @@ class Config:
     @property
     def response_file(self) -> Path:
         return self.state_dir / "open-meteo.json"
+
+    @property
+    def last_success_file(self) -> Path:
+        return self.state_dir / "last-successful-update"
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +115,13 @@ def _float_value(value: object, label: str, default: float) -> float:
         raise ValueError(f"{label} must be a number") from exc
     if not math.isfinite(parsed) or parsed < 0:
         raise ValueError(f"{label} must be a finite non-negative number")
+    return parsed
+
+
+def _failure_grace_value(value: object, label: str, default: float) -> float:
+    parsed = _float_value(value, label, default)
+    if parsed > MAX_FAILURE_GRACE_HOURS:
+        raise ValueError(f"{label} must be at most {MAX_FAILURE_GRACE_HOURS:g}")
     return parsed
 
 
@@ -186,6 +202,11 @@ def load_config(args: CliArgs) -> Config:
     recent_rain_hours = _float_value(
         weather.get("recent_rain_hours"), "[weather] recent_rain_hours", 3.0
     )
+    failure_grace_hours = _failure_grace_value(
+        weather.get("failure_grace_hours"),
+        "[weather] failure_grace_hours",
+        DEFAULT_FAILURE_GRACE_HOURS,
+    )
     request_timeout_seconds = _request_timeout_value(
         weather.get("request_timeout_seconds"),
         "[weather] request_timeout_seconds",
@@ -209,6 +230,11 @@ def load_config(args: CliArgs) -> Config:
     if env_hours is not None:
         recent_rain_hours = _float_value(
             env_hours, "KANAGAWA_CAT_RECENT_RAIN_HOURS", recent_rain_hours
+        )
+    env_grace = _env("KANAGAWA_CAT_FAILURE_GRACE_HOURS")
+    if env_grace is not None:
+        failure_grace_hours = _failure_grace_value(
+            env_grace, "KANAGAWA_CAT_FAILURE_GRACE_HOURS", failure_grace_hours
         )
     env_timeout = _env("KANAGAWA_CAT_REQUEST_TIMEOUT_SECONDS")
     if env_timeout is not None:
@@ -235,6 +261,7 @@ def load_config(args: CliArgs) -> Config:
         longitude=longitude,
         altitude=altitude,
         recent_rain_hours=recent_rain_hours,
+        failure_grace_hours=failure_grace_hours,
         request_timeout_seconds=request_timeout_seconds,
         request_attempts=request_attempts,
         wallpaper_dir=args.wallpaper_dir
@@ -336,6 +363,45 @@ def print_diagnostics(weather: Weather, context: SelectionContext, pick: str) ->
     )
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _record_success(path: Path, timestamp: datetime) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z") + "\n"
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False
+        ) as temp_file:
+            temp_path = Path(temp_file.name)
+            temp_file.write(text)
+        temp_path.replace(path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def _grace_remaining(config: Config, now: datetime) -> timedelta | None:
+    if config.failure_grace_hours == 0:
+        return None
+    try:
+        last_success = parse_timestamp(
+            config.last_success_file.read_text(encoding="utf-8").strip()
+        )
+    except (OSError, ValueError):
+        return None
+    if last_success.tzinfo is None or last_success.utcoffset() is None:
+        return None
+
+    elapsed = now.astimezone(UTC) - last_success.astimezone(UTC)
+    grace = timedelta(hours=config.failure_grace_hours)
+    if elapsed < timedelta(0) or elapsed >= grace:
+        return None
+    return grace - elapsed
+
+
 def _load_payload(args: CliArgs, config: Config) -> JsonObject:
     if args.json_file is not None:
         return read_json_object(
@@ -356,6 +422,18 @@ def _load_payload(args: CliArgs, config: Config) -> JsonObject:
         request_attempts=config.request_attempts,
         diagnostic_file=None if args.dry_run else config.response_file,
     )
+
+
+def _load_weather(args: CliArgs, config: Config) -> Weather:
+    payload = _load_payload(args, config)
+    try:
+        return parse_weather(payload, config.recent_rain_hours)
+    except (TypeError, ValueError) as exc:
+        if args.json_file is None:
+            raise WeatherUnavailable(
+                f"fresh Open-Meteo response was invalid: {exc}"
+            ) from exc
+        raise
 
 
 def _apply_wallpaper(
@@ -412,6 +490,26 @@ def _handle_preapply_failure(
     return 1
 
 
+def _handle_weather_unavailable(
+    exc: WeatherUnavailable,
+    args: CliArgs,
+    config: Config,
+    current_dms: str | None,
+    current_gnome: gnome.WallpaperState | None,
+) -> int:
+    remaining = _grace_remaining(config, _utc_now())
+    if remaining is None:
+        return _handle_preapply_failure(exc, args, config, current_dms, current_gnome)
+
+    minutes = max(1, math.ceil(remaining.total_seconds() / 60))
+    print(f"kanagawa-cat: {exc}", file=sys.stderr)
+    print(
+        f"Weather failure grace period active ({minutes} minutes remaining); "
+        "current wallpaper left unchanged."
+    )
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one update and return a process exit status."""
     try:
@@ -437,8 +535,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     try:
-        payload = _load_payload(args, config)
-        weather = parse_weather(payload, config.recent_rain_hours)
+        weather = _load_weather(args, config)
         override_time = parse_timestamp(args.now) if args.now is not None else None
         context = SelectionContext.from_weather(weather, override_time)
         pick = select_wallpaper(context)
@@ -447,6 +544,10 @@ def main(argv: list[str] | None = None) -> int:
         selected_path = config.wallpaper_dir / pick
         if not selected_path.is_file():
             raise RuntimeError(f"selected wallpaper not found: {selected_path}")
+    except WeatherUnavailable as exc:
+        return _handle_weather_unavailable(
+            exc, args, config, current_dms, current_gnome
+        )
     except Exception as exc:  # noqa: BLE001 - decision failures use visual fallback
         return _handle_preapply_failure(exc, args, config, current_dms, current_gnome)
 
@@ -462,6 +563,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         _apply_wallpaper(config, selected_path, current_dms, current_gnome)
+        if not selected_fallback and args.json_file is None:
+            _record_success(config.last_success_file, _utc_now())
     except Exception as exc:  # noqa: BLE001 - never retry after application starts
         print(f"kanagawa-cat: {exc}", file=sys.stderr)
         return 1

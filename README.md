@@ -43,7 +43,7 @@ Then enable automatic updates:
 systemctl --user enable --now kanagawa-cat.timer
 ```
 
-The timer runs every 15 minutes while the graphical session is active. If fresh weather data is unavailable or invalid, Kanagawa Cat applies its indeterminate-weather wallpaper when the configured backend is available and exits with a nonzero status. If the backend itself is unavailable, the current wallpaper is left unchanged.
+The timer runs every 15 minutes while the graphical session is active. After a successful live update, transient weather-service failures leave the current wallpaper unchanged for a configurable one-hour grace period. Once that period expires, or when no successful update has been recorded, Kanagawa Cat applies its indeterminate-weather wallpaper. Weather failures return a nonzero status both during and after the grace period. If the backend itself is unavailable, the current wallpaper is left unchanged.
 
 On GNOME, Kanagawa Cat assigns the selected image to both the light and dark wallpaper settings. GNOME therefore keeps the same weather wallpaper when the appearance changes. Image placement and the lock-screen background are not modified.
 
