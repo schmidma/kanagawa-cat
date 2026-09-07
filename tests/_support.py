@@ -46,6 +46,10 @@ def weather_payload(
     return {
         "utc_offset_seconds": utc_offset_seconds,
         "current": current,
+        "daily": {
+            "time": [current_time[:10]],
+            "sunset": [f"{current_time[:10]}T18:00"],
+        },
         "hourly": hourly
         or {
             "time": [earliest_time, current_time],

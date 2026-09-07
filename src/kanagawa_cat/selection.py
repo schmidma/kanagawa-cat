@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .weather import CLEAR_SKY_CONDITIONS, FOG_VISIBILITY_M, Weather, WeatherCondition
 
@@ -13,22 +13,7 @@ AUTUMN_MONTHS: frozenset[int] = frozenset({9, 10, 11})
 CHERRY_BLOSSOM_MONTHS: frozenset[int] = frozenset({3, 4})
 MORNING_HOURS = range(5, 10)
 LATE_AFTERNOON_HOURS = range(16, 20)
-DAY_END_HOUR_BY_MONTH: dict[int, int] = {
-    1: 17,
-    2: 18,
-    3: 19,
-    4: 20,
-    5: 21,
-    6: 22,
-    7: 22,
-    8: 21,
-    9: 20,
-    10: 18,
-    11: 17,
-    12: 17,
-}
-DUSK_START_OFFSET_HOURS = -1
-DUSK_END_OFFSET_HOURS = 2
+DUSK_WINDOW = timedelta(hours=1)
 
 WARM_DAY_MIN_TEMPERATURE_C = 22.0
 WARM_NIGHT_MIN_TEMPERATURE_C = 16.0
@@ -100,10 +85,10 @@ class SelectionContext:
         cls, weather: Weather, now: datetime | None = None
     ) -> SelectionContext:
         """Build a context from weather location time or an explicit override."""
-        return cls(
-            weather=weather,
-            selection_time=weather.timestamp if now is None else now,
-        )
+        selection_time = weather.timestamp if now is None else now
+        if selection_time.tzinfo is None:
+            selection_time = selection_time.replace(tzinfo=weather.timestamp.tzinfo)
+        return cls(weather=weather, selection_time=selection_time)
 
     @property
     def month(self) -> int:
@@ -138,13 +123,20 @@ class SelectionContext:
         return self.hour in LATE_AFTERNOON_HOURS
 
     @property
-    def is_dusk(self) -> bool:
-        end = DAY_END_HOUR_BY_MONTH[self.month]
-        return (
-            end + DUSK_START_OFFSET_HOURS
-            <= self.hour
-            < min(end + DUSK_END_OFFSET_HOURS, 24)
+    def sunset(self) -> datetime | None:
+        if not self.weather.sunsets:
+            return None
+        return min(
+            self.weather.sunsets,
+            key=lambda sunset: abs(sunset - self.selection_time),
         )
+
+    @property
+    def is_dusk(self) -> bool:
+        sunset = self.sunset
+        if sunset is None:
+            return False
+        return sunset - DUSK_WINDOW <= self.selection_time < sunset + DUSK_WINDOW
 
 
 def _select_rime_fog(context: SelectionContext) -> str | None:

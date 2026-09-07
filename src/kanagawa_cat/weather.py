@@ -59,6 +59,7 @@ FOG_PROXY_LOW_CLOUD_PERCENT = 90.0
 FOG_PROXY_HUMIDITY_PERCENT = 92.0
 SNOW_COVER_MIN_DEPTH_M = 0.01
 HOURLY_MATCH_TOLERANCE_SECONDS = 90 * 60
+MAX_UTC_OFFSET_SECONDS = 14 * 60 * 60
 
 
 class WeatherCondition(StrEnum):
@@ -151,6 +152,7 @@ class Weather:
     raw_code: int
     condition: WeatherCondition
     is_day: bool
+    sunsets: tuple[datetime, ...]
     temp: float
     cloud: float
     low_cloud: float
@@ -206,17 +208,6 @@ def parse_timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def int_or_none(value: object) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if not isinstance(value, (str, int, float)):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
 def required_number(value: object, name: str) -> float:
     if (
         value is None
@@ -238,6 +229,17 @@ def required_integer(value: object, name: str) -> int:
     if not result.is_integer():
         raise ValueError(f"Open-Meteo field {name} must be an integer")
     return int(result)
+
+
+def required_utc_offset_seconds(payload: JsonObject) -> int:
+    value = payload.get("utc_offset_seconds")
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("Open-Meteo field utc_offset_seconds must be an integer")
+    if not -MAX_UTC_OFFSET_SECONDS <= value <= MAX_UTC_OFFSET_SECONDS:
+        raise ValueError(
+            "Open-Meteo field utc_offset_seconds is outside timezone range"
+        )
+    return value
 
 
 def bool_or_none(value: object) -> bool | None:
@@ -296,9 +298,9 @@ def weather_code_condition(code: int) -> WeatherCondition:
 
 
 def parse_local_open_meteo_timestamp(value: str, utc_offset_seconds: int) -> datetime:
-    timestamp = parse_timestamp(value)
-    if timestamp.tzinfo is not None:
-        return timestamp
+    timestamp = datetime.strptime(value, "%Y-%m-%dT%H:%M")
+    if timestamp.strftime("%Y-%m-%dT%H:%M") != value:
+        raise ValueError("timestamp is not in canonical Open-Meteo format")
     return timestamp.replace(tzinfo=timezone(timedelta(seconds=utc_offset_seconds)))
 
 
@@ -307,7 +309,7 @@ def _hourly_times(payload: JsonObject) -> list[datetime]:
     values = json_array(hourly.get("time")) if hourly is not None else None
     if values is None:
         return []
-    offset = int_or_none(payload.get("utc_offset_seconds")) or 0
+    offset = required_utc_offset_seconds(payload)
     result: list[datetime] = []
     for index, value in enumerate(values):
         field = f"hourly.time[{index}]"
@@ -329,6 +331,52 @@ def _hourly_times(payload: JsonObject) -> list[datetime]:
                 "in YYYY-MM-DDTHH:MM format"
             ) from exc
     return result
+
+
+def available_sunsets(payload: JsonObject, timestamp: datetime) -> tuple[datetime, ...]:
+    daily = required_json_object(
+        payload, "daily", "Open-Meteo payload has no daily object"
+    )
+    dates = json_array(daily.get("time"))
+    if dates is None:
+        raise ValueError("Open-Meteo daily object has no time array")
+    sunsets = json_array(daily.get("sunset"))
+    if sunsets is None:
+        raise ValueError("Open-Meteo daily object has no sunset array")
+    if len(sunsets) != len(dates):
+        raise ValueError(
+            "Open-Meteo daily time and sunset arrays must be the same length"
+        )
+
+    current_date = timestamp.strftime("%Y-%m-%d")
+    has_current_date = False
+    candidates: list[datetime] = []
+    offset = required_utc_offset_seconds(payload)
+    for index, date_value in enumerate(dates):
+        if date_value == current_date:
+            has_current_date = True
+        sunset_value = sunsets[index]
+        if sunset_value is None:
+            continue
+        if not isinstance(sunset_value, str) or not sunset_value:
+            raise ValueError(
+                f"Open-Meteo field daily.sunset[{index}] must be a local timestamp"
+            )
+        try:
+            sunset = parse_local_open_meteo_timestamp(sunset_value, offset)
+        except ValueError as exc:
+            raise ValueError(
+                f"Open-Meteo field daily.sunset[{index}] must be a valid local timestamp"
+            ) from exc
+        if not isinstance(date_value, str) or sunset.strftime("%Y-%m-%d") != date_value:
+            raise ValueError(
+                f"Open-Meteo field daily.sunset[{index}] must match daily.time[{index}]"
+            )
+        candidates.append(sunset)
+
+    if not has_current_date:
+        raise ValueError(f"Open-Meteo daily.time has no current date {current_date}")
+    return tuple(candidates)
 
 
 def matching_hourly_index(payload: JsonObject, timestamp: datetime) -> int | None:
@@ -394,8 +442,14 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Weathe
     if not isinstance(current_time, str) or not current_time:
         raise ValueError("Open-Meteo current object has no time")
 
-    offset = int_or_none(payload.get("utc_offset_seconds")) or 0
-    timestamp = parse_local_open_meteo_timestamp(current_time, offset)
+    offset = required_utc_offset_seconds(payload)
+    try:
+        timestamp = parse_local_open_meteo_timestamp(current_time, offset)
+    except ValueError as exc:
+        raise ValueError(
+            "Open-Meteo field current.time must be a valid local timestamp "
+            "in YYYY-MM-DDTHH:MM format"
+        ) from exc
     raw_code = required_integer(current.get("weather_code"), "current.weather_code")
     is_day = bool_or_none(current.get("is_day"))
     if is_day is None:
@@ -415,6 +469,7 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Weathe
         raw_code=raw_code,
         condition=weather_code_condition(raw_code),
         is_day=is_day,
+        sunsets=available_sunsets(payload, timestamp),
         temp=required_number(current.get("temperature_2m"), "current.temperature_2m"),
         cloud=required_number(current.get("cloud_cover"), "current.cloud_cover"),
         low_cloud=required_hourly_number(hourly, hourly_index, "cloud_cover_low"),
@@ -457,8 +512,10 @@ def open_meteo_query(
         "timezone": "auto",
         "forecast_hours": str(FORECAST_HOURS),
         "past_hours": str(max(1, math.ceil(recent_rain_hours))),
+        "past_days": "1",
         "current": ",".join(OPEN_METEO_CURRENT_FIELDS),
         "hourly": ",".join(OPEN_METEO_HOURLY_FIELDS),
+        "daily": "sunset",
     }
     if altitude is not None:
         parameters["elevation"] = altitude

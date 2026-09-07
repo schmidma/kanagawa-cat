@@ -14,6 +14,7 @@ from kanagawa_cat.weather import (
     WMO_CONDITION_BY_CODE,
     WeatherCondition,
     fetch_weather,
+    open_meteo_query,
     parse_weather,
     weather_code_condition,
 )
@@ -83,6 +84,104 @@ class WeatherParsingTests(unittest.TestCase):
 
         self.assertEqual(weather.timestamp.utcoffset(), timedelta(hours=5.5))
         self.assertEqual(weather.timestamp.hour, 7)
+        self.assertEqual(len(weather.sunsets), 1)
+        self.assertEqual(weather.sunsets[0].utcoffset(), timedelta(hours=5.5))
+
+    def test_current_time_must_be_a_canonical_local_timestamp(self) -> None:
+        invalid_timestamps = [
+            "2026-04-10",
+            "2026-04-10T12:00:00",
+            "2026-04-10T12:00+02:00",
+            "2026-4-10T12:00",
+        ]
+        for value in invalid_timestamps:
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "current.time"),
+            ):
+                payload = weather_payload()
+                current = payload["current"]
+                assert isinstance(current, dict)
+                current["time"] = value
+                parse_weather(payload)
+
+    def test_utc_offset_must_be_a_valid_json_integer(self) -> None:
+        invalid_offsets: list[object] = [None, True, 7200.0, "7200", -50_401, 50_401]
+        for value in invalid_offsets:
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "utc_offset_seconds"),
+            ):
+                payload = weather_payload()
+                if value is None:
+                    del payload["utc_offset_seconds"]
+                else:
+                    payload["utc_offset_seconds"] = value
+                parse_weather(payload)
+
+    def test_all_available_daily_sunsets_are_preserved(self) -> None:
+        payload = weather_payload()
+        payload["daily"] = {
+            "time": ["2026-04-09", "2026-04-10", "2026-04-11"],
+            "sunset": [
+                "2026-04-09T17:58",
+                "2026-04-10T18:00",
+                "2026-04-11T18:02",
+            ],
+        }
+
+        sunsets = parse_weather(payload).sunsets
+
+        self.assertEqual(
+            tuple(sunset.isoformat() for sunset in sunsets),
+            (
+                "2026-04-09T17:58:00+02:00",
+                "2026-04-10T18:00:00+02:00",
+                "2026-04-11T18:02:00+02:00",
+            ),
+        )
+
+    def test_previous_day_sunset_is_available_just_after_midnight(self) -> None:
+        payload = weather_payload(current_time="2026-04-11T00:15")
+        payload["daily"] = {
+            "time": ["2026-04-10", "2026-04-11"],
+            "sunset": ["2026-04-10T23:30", "2026-04-11T23:31"],
+        }
+
+        sunsets = parse_weather(payload).sunsets
+
+        self.assertEqual(sunsets[0].isoformat(), "2026-04-10T23:30:00+02:00")
+
+    def test_missing_polar_sunset_is_supported(self) -> None:
+        payload = weather_payload()
+        payload["daily"] = {
+            "time": ["2026-04-10"],
+            "sunset": [None],
+        }
+
+        self.assertEqual(parse_weather(payload).sunsets, ())
+
+    def test_sunset_data_must_be_complete_and_valid(self) -> None:
+        invalid_daily_values = [
+            {},
+            {"time": ["2026-04-10"]},
+            {"time": ["2026-04-10"], "sunset": []},
+            {"time": ["2026-04-10"], "sunset": ["invalid"]},
+            {"time": ["2026-04-10"], "sunset": ["2026-04-11T18:00"]},
+            {"time": ["2026-04-09"], "sunset": ["2026-04-09T18:00"]},
+        ]
+
+        for daily in invalid_daily_values:
+            with self.subTest(daily=daily), self.assertRaises(ValueError):
+                payload = weather_payload()
+                payload["daily"] = daily
+                parse_weather(payload)
+
+    def test_query_requests_daily_sunset(self) -> None:
+        query = open_meteo_query("1", "2", None, 3.0)
+
+        self.assertIn("daily=sunset", query)
+        self.assertIn("past_days=1", query)
 
     def test_rain_and_showers_inside_trailing_window_are_recent(self) -> None:
         for field in ("rain", "showers"):
