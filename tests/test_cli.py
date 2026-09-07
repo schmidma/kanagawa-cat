@@ -136,6 +136,28 @@ state_dir = "~/from-toml/state"
                     ):
                         cli.load_config(args)
 
+    def test_grid_coordinate_validation(self) -> None:
+        cases = (
+            ("latitude", -90, 90, None),
+            ("latitude", -90, 90, True),
+            ("latitude", -90, 90, "53.46"),
+            ("latitude", -90, 90, float("nan")),
+            ("latitude", -90, 90, 91),
+            ("longitude", -180, 180, -181),
+        )
+        for field, minimum, maximum, value in cases:
+            with self.subTest(field=field, value=value):
+                payload = {} if value is None else {field: value}
+                with self.assertRaisesRegex(ValueError, f"valid {field}"):
+                    cli._grid_coordinate(payload, field, minimum, maximum)
+
+        self.assertEqual(
+            cli._grid_coordinate({"latitude": -90}, "latitude", -90, 90), -90
+        )
+        self.assertEqual(
+            cli._grid_coordinate({"longitude": 180}, "longitude", -180, 180), 180
+        )
+
     def test_live_payload_requires_location(self) -> None:
         config = cli.Config(
             wallpaper_backend="dms",
@@ -231,6 +253,103 @@ class CliExecutionTests(unittest.TestCase):
             timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z") + "\n",
             encoding="utf-8",
         )
+
+    def test_show_grid_cell_fetches_current_config_without_side_effects(self) -> None:
+        output = io.StringIO()
+        with (
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+            patch(
+                "kanagawa_cat.cli.fetch_weather",
+                return_value={"latitude": 53.46, "longitude": 9.959999},
+            ) as fetch,
+            patch("kanagawa_cat.cli.dms.get_wallpaper") as get_dms,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_dms,
+            patch("kanagawa_cat.cli.gnome.get_wallpaper") as get_gnome,
+            patch("kanagawa_cat.cli.gnome.set_wallpaper") as set_gnome,
+        ):
+            result = cli.main(
+                [
+                    "--show-grid-cell",
+                    "--config",
+                    str(self.config),
+                    "--state-dir",
+                    str(self.state),
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            output.getvalue(),
+            "https://www.openstreetmap.org/"
+            "?mlat=53.46&mlon=9.959999#map=12/53.46/9.959999\n",
+        )
+        fetch.assert_called_once_with(
+            latitude="1",
+            longitude="2",
+            altitude=None,
+            recent_rain_hours=3.0,
+            user_agent=cli.DEFAULT_USER_AGENT,
+            request_timeout_seconds=12.0,
+            request_attempts=3,
+            diagnostic_file=None,
+        )
+        self.assertFalse(self.state.exists())
+        get_dms.assert_not_called()
+        set_dms.assert_not_called()
+        get_gnome.assert_not_called()
+        set_gnome.assert_not_called()
+
+    def test_show_grid_cell_explicit_file_ignores_unrelated_config(self) -> None:
+        response = self.root / "response.json"
+        response.write_text(
+            '{"latitude": 53.46, "longitude": 9.959999}\n', encoding="utf-8"
+        )
+        self.config.write_text('[wallpaper]\nbackend = "invalid"\n', encoding="utf-8")
+        output = io.StringIO()
+        with (
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+            patch("kanagawa_cat.cli.fetch_weather") as fetch,
+            patch("kanagawa_cat.cli.dms.get_wallpaper") as get_dms,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_dms,
+        ):
+            result = cli.main(
+                [
+                    "--show-grid-cell",
+                    "--json-file",
+                    str(response),
+                    "--config",
+                    str(self.config),
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            output.getvalue(),
+            "https://www.openstreetmap.org/"
+            "?mlat=53.46&mlon=9.959999#map=12/53.46/9.959999\n",
+        )
+        fetch.assert_not_called()
+        get_dms.assert_not_called()
+        set_dms.assert_not_called()
+
+    def test_show_grid_cell_rejects_invalid_explicit_coordinates(self) -> None:
+        response = self.root / "response.json"
+        response.write_text(
+            '{"latitude": 91, "longitude": 9.959999}\n', encoding="utf-8"
+        )
+        with (
+            patch("kanagawa_cat.cli.fetch_weather") as fetch,
+            patch("kanagawa_cat.cli.dms.get_wallpaper") as get_dms,
+            patch("kanagawa_cat.cli.dms.set_wallpaper") as set_dms,
+        ):
+            result = self._main(["--show-grid-cell", "--json-file", str(response)])
+
+        self.assertNotEqual(result, 0)
+        fetch.assert_not_called()
+        get_dms.assert_not_called()
+        set_dms.assert_not_called()
 
     def test_dry_run_fixture_makes_no_state_or_dms_writes(self) -> None:
         (self.wallpapers / "pick.png").write_bytes(b"fixture")

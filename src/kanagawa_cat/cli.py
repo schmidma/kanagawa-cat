@@ -69,6 +69,7 @@ class CliArgs:
     config: Path | None
     state_dir: Path | None
     wallpaper_dir: Path | None
+    show_grid_cell: bool = False
 
 
 def _xdg_path(variable: str, fallback: Path) -> Path:
@@ -181,17 +182,29 @@ def _env(name: str) -> str | None:
     return value if value is not None and value.strip() else None
 
 
-def load_config(args: CliArgs) -> Config:
+def _config_data(args: CliArgs) -> dict[str, object]:
     config_root = _xdg_path("XDG_CONFIG_HOME", Path.home() / ".config")
     config_path = args.config or config_root / CONFIG_SUBDIR / "config.toml"
-    data = _read_toml(config_path, required=args.config is not None)
+    return _read_toml(config_path, required=args.config is not None)
+
+
+def _resolve_state_dir(args: CliArgs, paths: dict[str, object]) -> Path:
+    configured = _path_value(paths.get("state_dir"), "[paths] state_dir")
+    env_state = _env("KANAGAWA_CAT_STATE_DIR")
+    if env_state is not None:
+        configured = Path(env_state).expanduser()
+    state_root = _xdg_path("XDG_STATE_HOME", Path.home() / ".local/state")
+    return args.state_dir or configured or state_root / CONFIG_SUBDIR
+
+
+def load_config(args: CliArgs) -> Config:
+    data = _config_data(args)
     wallpaper = _table(data, "wallpaper")
     location = _table(data, "location")
     weather = _table(data, "weather")
     paths = _table(data, "paths")
 
     data_root = _xdg_path("XDG_DATA_HOME", Path.home() / ".local/share")
-    state_root = _xdg_path("XDG_STATE_HOME", Path.home() / ".local/state")
 
     wallpaper_backend = _backend_value(
         wallpaper.get("backend", "dms"), "[wallpaper] backend"
@@ -218,7 +231,6 @@ def load_config(args: CliArgs) -> Config:
         DEFAULT_REQUEST_ATTEMPTS,
     )
     wallpaper_dir = _path_value(paths.get("wallpaper_dir"), "[paths] wallpaper_dir")
-    state_dir = _path_value(paths.get("state_dir"), "[paths] state_dir")
 
     env_backend = _env("KANAGAWA_CAT_BACKEND")
     if env_backend is not None:
@@ -251,9 +263,7 @@ def load_config(args: CliArgs) -> Config:
     env_wallpapers = _env("KANAGAWA_CAT_WALLPAPER_DIR")
     if env_wallpapers is not None:
         wallpaper_dir = Path(env_wallpapers).expanduser()
-    env_state = _env("KANAGAWA_CAT_STATE_DIR")
-    if env_state is not None:
-        state_dir = Path(env_state).expanduser()
+    state_dir = _resolve_state_dir(args, paths)
 
     return Config(
         wallpaper_backend=wallpaper_backend,
@@ -267,7 +277,7 @@ def load_config(args: CliArgs) -> Config:
         wallpaper_dir=args.wallpaper_dir
         or wallpaper_dir
         or data_root / CONFIG_SUBDIR / "wallpapers",
-        state_dir=args.state_dir or state_dir or state_root / CONFIG_SUBDIR,
+        state_dir=state_dir,
         user_agent=_env("KANAGAWA_CAT_OPEN_METEO_USER_AGENT") or DEFAULT_USER_AGENT,
     )
 
@@ -286,6 +296,11 @@ def parse_args(argv: list[str] | None = None) -> CliArgs:
         "--dry-run",
         action="store_true",
         help="show diagnostics without changing the wallpaper",
+    )
+    parser.add_argument(
+        "--show-grid-cell",
+        action="store_true",
+        help="print a map link for the Open-Meteo grid cell",
     )
     parser.add_argument(
         "--json-file",
@@ -312,7 +327,30 @@ def parse_args(argv: list[str] | None = None) -> CliArgs:
         config=namespace.config,
         state_dir=namespace.state_dir,
         wallpaper_dir=namespace.wallpaper_dir,
+        show_grid_cell=namespace.show_grid_cell,
     )
+
+
+def _grid_coordinate(
+    payload: JsonObject, field: str, minimum: float, maximum: float
+) -> float:
+    value = payload.get(field)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"Open-Meteo response has no valid {field}")
+    coordinate = float(value)
+    if not math.isfinite(coordinate) or not minimum <= coordinate <= maximum:
+        raise ValueError(f"Open-Meteo response has no valid {field}")
+    return coordinate
+
+
+def _show_grid_cell(payload: JsonObject) -> int:
+    latitude = _grid_coordinate(payload, "latitude", -90, 90)
+    longitude = _grid_coordinate(payload, "longitude", -180, 180)
+    print(
+        "https://www.openstreetmap.org/"
+        f"?mlat={latitude}&mlon={longitude}#map=12/{latitude}/{longitude}"
+    )
+    return 0
 
 
 def _format_weather_time(timestamp: datetime) -> str:
@@ -420,7 +458,9 @@ def _load_payload(args: CliArgs, config: Config) -> JsonObject:
         user_agent=config.user_agent,
         request_timeout_seconds=config.request_timeout_seconds,
         request_attempts=config.request_attempts,
-        diagnostic_file=None if args.dry_run else config.response_file,
+        diagnostic_file=(
+            None if args.dry_run or args.show_grid_cell else config.response_file
+        ),
     )
 
 
@@ -512,8 +552,23 @@ def _handle_weather_unavailable(
 
 def main(argv: list[str] | None = None) -> int:
     """Run one update and return a process exit status."""
+    args = parse_args(argv)
+    if args.show_grid_cell:
+        try:
+            if args.json_file is not None:
+                payload = read_json_object(
+                    args.json_file,
+                    "weather JSON file did not contain a JSON object",
+                )
+            else:
+                config = load_config(args)
+                payload = _load_payload(args, config)
+            return _show_grid_cell(payload)
+        except Exception as exc:  # noqa: BLE001 - read-only display boundary
+            print(f"kanagawa-cat: {exc}", file=sys.stderr)
+            return 1
+
     try:
-        args = parse_args(argv)
         config = load_config(args)
     except Exception as exc:  # noqa: BLE001 - configuration boundary
         print(f"kanagawa-cat: {exc}", file=sys.stderr)

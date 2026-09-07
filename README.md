@@ -61,6 +61,18 @@ Show the installed version:
 kanagawa-cat --version
 ```
 
+Open-Meteo may use a nearby weather-model grid cell instead of the exact requested coordinates. Make a fresh, read-only request using the current configuration and print an OpenStreetMap link for the selected grid cell:
+
+```sh
+kanagawa-cat --show-grid-cell
+```
+
+To inspect a saved response without making a request instead:
+
+```sh
+kanagawa-cat --show-grid-cell --json-file response.json
+```
+
 Check the timer and recent update logs:
 
 ```sh

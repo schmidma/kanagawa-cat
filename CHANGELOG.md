@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Snow-covered daytime, dusk, and cloudy-night scenes selected from reported snow depth.
 - An indeterminate-weather wallpaper for unknown weather codes and recoverable pre-application failures.
 - A `kanagawa-cat --version` command.
+- A `kanagawa-cat --show-grid-cell` command that prints an OpenStreetMap link for the Open-Meteo grid cell selected for the current configuration or a supplied response.
 - Configuration for the Open-Meteo request timeout and total attempt count.
 
 ### Changed
