@@ -28,6 +28,7 @@ OPEN_METEO_CURRENT_FIELDS = (
     "rain",
     "showers",
     "snowfall",
+    "snow_depth",
     "weather_code",
     "cloud_cover",
     "wind_speed_10m",
@@ -56,7 +57,7 @@ STRONG_GUST_KMH = 55.0
 FOG_VISIBILITY_M = 1000.0
 FOG_PROXY_LOW_CLOUD_PERCENT = 90.0
 FOG_PROXY_HUMIDITY_PERCENT = 92.0
-SNOW_SCENE_MAX_TEMPERATURE_C = 2.0
+SNOW_COVER_MIN_DEPTH_M = 0.01
 HOURLY_MATCH_TOLERANCE_SECONDS = 90 * 60
 
 
@@ -161,6 +162,7 @@ class Weather:
     rain: float
     showers: float
     snowfall_cm: float
+    snow_depth_m: float
     rain_recently: bool
 
     @property
@@ -192,8 +194,8 @@ class Weather:
         )
 
     @property
-    def is_snow_scene_temperature(self) -> bool:
-        return self.temp <= SNOW_SCENE_MAX_TEMPERATURE_C
+    def has_snow_cover(self) -> bool:
+        return self.snow_depth_m >= SNOW_COVER_MIN_DEPTH_M
 
     @property
     def is_dry(self) -> bool:
@@ -430,6 +432,7 @@ def parse_weather(payload: JsonObject, recent_rain_hours: float = 3.0) -> Weathe
         rain=required_number(current.get("rain"), "current.rain"),
         showers=required_number(current.get("showers"), "current.showers"),
         snowfall_cm=required_number(current.get("snowfall"), "current.snowfall"),
+        snow_depth_m=required_number(current.get("snow_depth"), "current.snow_depth"),
         rain_recently=was_rain_recently(payload, timestamp, recent_rain_hours),
     )
     return weather

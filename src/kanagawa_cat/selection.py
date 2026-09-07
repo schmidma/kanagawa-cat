@@ -79,7 +79,7 @@ DUSK_RAIN_CONDITIONS: frozenset[WeatherCondition] = frozenset(
         WeatherCondition.VIOLENT_RAIN_SHOWERS,
     }
 )
-POST_RAIN_SKY_CONDITIONS: frozenset[WeatherCondition] = frozenset(
+SURFACE_STATE_SKY_CONDITIONS: frozenset[WeatherCondition] = frozenset(
     {
         WeatherCondition.CLEAR,
         WeatherCondition.MAINLY_CLEAR,
@@ -175,38 +175,63 @@ def _select_dry_visibility_override(context: SelectionContext) -> str | None:
     return None
 
 
-def _select_post_rain(context: SelectionContext) -> str | None:
-    weather = context.weather
-    if not (
-        weather.rain_recently
-        and weather.is_dry
-        and weather.condition in POST_RAIN_SKY_CONDITIONS
-    ):
-        return None
+def _uses_overcast_day_surface_scene(weather: Weather) -> bool:
+    if weather.condition is WeatherCondition.OVERCAST:
+        return True
+    if weather.condition is WeatherCondition.UNKNOWN:
+        return weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT
+    return (
+        weather.cloud > PARTLY_CLOUDY_MAX_CLOUD_PERCENT
+        or weather.low_cloud > PARTLY_CLOUDY_MAX_LOW_CLOUD_PERCENT
+    )
 
-    if context.is_dusk:
-        return "wet-dusk.png"
 
-    if weather.is_day:
-        if weather.condition is WeatherCondition.OVERCAST:
-            return "wet-overcast-day.png"
-        if weather.condition is WeatherCondition.UNKNOWN:
-            if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
-                return "wet-overcast-day.png"
-        elif (
-            weather.cloud > PARTLY_CLOUDY_MAX_CLOUD_PERCENT
-            or weather.low_cloud > PARTLY_CLOUDY_MAX_LOW_CLOUD_PERCENT
-        ):
-            return "wet-overcast-day.png"
-        return "sunbreak-after-rain.png"
-
-    if weather.condition in {
+def _uses_cloudy_night_surface_scene(weather: Weather) -> bool:
+    return weather.condition in {
         WeatherCondition.PARTLY_CLOUDY,
         WeatherCondition.OVERCAST,
     } or (
         weather.condition is WeatherCondition.UNKNOWN
         and weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT
+    )
+
+
+def _select_snow_cover(context: SelectionContext) -> str | None:
+    weather = context.weather
+    if not (
+        weather.has_snow_cover
+        and weather.is_dry
+        and weather.condition in SURFACE_STATE_SKY_CONDITIONS
     ):
+        return None
+
+    if context.is_dusk:
+        return "snowy-dusk.png"
+    if weather.is_day:
+        if _uses_overcast_day_surface_scene(weather):
+            return "snowy-overcast-day.png"
+        return "snowy-clear-day.png"
+    if _uses_cloudy_night_surface_scene(weather):
+        return "snowy-cloudy-night.png"
+    return "snowy-clear-night.png"
+
+
+def _select_post_rain(context: SelectionContext) -> str | None:
+    weather = context.weather
+    if not (
+        weather.rain_recently
+        and weather.is_dry
+        and weather.condition in SURFACE_STATE_SKY_CONDITIONS
+    ):
+        return None
+
+    if context.is_dusk:
+        return "wet-dusk.png"
+    if weather.is_day:
+        if _uses_overcast_day_surface_scene(weather):
+            return "wet-overcast-day.png"
+        return "sunbreak-after-rain.png"
+    if _uses_cloudy_night_surface_scene(weather):
         return "wet-cloudy-night.png"
     return "wet-clear-night.png"
 
@@ -241,6 +266,10 @@ def select_wallpaper(context: SelectionContext) -> str:
     if visibility_pick is not None:
         return visibility_pick
 
+    snow_cover_pick = _select_snow_cover(context)
+    if snow_cover_pick is not None:
+        return snow_cover_pick
+
     post_rain_pick = _select_post_rain(context)
     if post_rain_pick is not None:
         return post_rain_pick
@@ -271,8 +300,6 @@ def _select_day(context: SelectionContext) -> str:
             if context.is_autumn:
                 return "maple-golden-hour.png"
             return "golden-afternoon.png"
-        if weather.is_snow_scene_temperature:
-            return "snowy-clear-day.png"
         if context.is_spring:
             if context.month in CHERRY_BLOSSOM_MONTHS:
                 if context.doy % 2 == 0:
@@ -393,8 +420,6 @@ def _select_day(context: SelectionContext) -> str:
         return "pale-misty-morning.png"
     if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
         return "cloudy-overcast-day.png"
-    if weather.is_snow_scene_temperature:
-        return "snowy-clear-day.png"
     return "bright-clear-day.png"
 
 
@@ -405,8 +430,6 @@ def _select_night(context: SelectionContext) -> str:
 
     # Clear and cloudy skies.
     if condition in CLEAR_OR_MAINLY_CLEAR_CONDITIONS:
-        if weather.is_snow_scene_temperature:
-            return "snowy-clear-night.png"
         if context.is_summer and weather.temp >= WARM_NIGHT_MIN_TEMPERATURE_C:
             return "fireflies-night.png"
         if context.is_autumn:
@@ -414,8 +437,6 @@ def _select_night(context: SelectionContext) -> str:
         return "clear-crescent-night.png"
 
     if condition is WeatherCondition.PARTLY_CLOUDY:
-        if weather.is_snow_scene_temperature:
-            return "snowy-clear-night.png"
         if (
             context.is_summer
             and weather.temp >= WARM_NIGHT_MIN_TEMPERATURE_C
@@ -485,6 +506,4 @@ def _select_night(context: SelectionContext) -> str:
         return "rainy-night.png"
     if weather.cloud >= OVERCAST_FALLBACK_MIN_CLOUD_PERCENT:
         return "dark-cloudy-night.png"
-    if weather.is_snow_scene_temperature:
-        return "snowy-clear-night.png"
     return "clear-crescent-night.png"

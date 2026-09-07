@@ -25,6 +25,7 @@ CURRENT_NUMERIC_FIELDS = (
     "rain",
     "showers",
     "snowfall",
+    "snow_depth",
     "weather_code",
     "cloud_cover",
     "wind_speed_10m",

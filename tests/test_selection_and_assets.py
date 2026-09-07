@@ -34,6 +34,7 @@ def make_weather(
     rain: float = 0.0,
     showers: float = 0.0,
     snowfall_cm: float = 0.0,
+    snow_depth_m: float = 0.0,
     rain_recently: bool = False,
 ) -> Weather:
     return Weather(
@@ -52,6 +53,7 @@ def make_weather(
         rain=rain,
         showers=showers,
         snowfall_cm=snowfall_cm,
+        snow_depth_m=snow_depth_m,
         rain_recently=rain_recently,
     )
 
@@ -108,7 +110,7 @@ class SelectionTests(unittest.TestCase):
                 "clear winter day with snowy ground",
                 make_weather(
                     timestamp=datetime.fromisoformat("2026-01-10T12:00+09:00"),
-                    temp=0.0,
+                    snow_depth_m=0.01,
                 ),
                 "snowy-clear-day.png",
             ),
@@ -341,17 +343,133 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(pick(weather), expected)
 
-    def test_snow_scene_temperature_boundary(self) -> None:
+    def test_snow_cover_uses_depth_instead_of_temperature(self) -> None:
         winter_noon = datetime.fromisoformat("2026-01-10T12:00+09:00")
+        cases = [
+            (
+                "cold without snow cover",
+                make_weather(
+                    timestamp=winter_noon,
+                    temp=-10.0,
+                    snow_depth_m=0.0099,
+                ),
+                "crisp-clear-day.png",
+            ),
+            (
+                "snow depth boundary",
+                make_weather(
+                    timestamp=winter_noon,
+                    temp=10.0,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-clear-day.png",
+            ),
+        ]
 
-        self.assertEqual(
-            pick(make_weather(timestamp=winter_noon, temp=2.0)),
-            "snowy-clear-day.png",
-        )
-        self.assertEqual(
-            pick(make_weather(timestamp=winter_noon, temp=2.01)),
-            "crisp-clear-day.png",
-        )
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
+
+    def test_snow_cover_matrix_and_specific_weather_precedence(self) -> None:
+        morning = datetime.fromisoformat("2026-01-10T08:00+09:00")
+        noon = datetime.fromisoformat("2026-01-10T12:00+09:00")
+        dusk = datetime.fromisoformat("2026-01-10T17:00+09:00")
+        night = datetime.fromisoformat("2026-01-10T01:00+09:00")
+        cases = [
+            (
+                "clear morning",
+                make_weather(timestamp=morning, snow_depth_m=0.01),
+                "snowy-clear-day.png",
+            ),
+            (
+                "partly cloudy day",
+                make_weather(
+                    timestamp=noon,
+                    code=2,
+                    cloud=90.0,
+                    low_cloud=70.0,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-clear-day.png",
+            ),
+            (
+                "partly cloudy beyond bound",
+                make_weather(
+                    timestamp=noon,
+                    code=2,
+                    cloud=90.01,
+                    low_cloud=70.0,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-overcast-day.png",
+            ),
+            (
+                "overcast day",
+                make_weather(
+                    timestamp=noon,
+                    code=3,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-overcast-day.png",
+            ),
+            (
+                "dusk",
+                make_weather(timestamp=dusk, snow_depth_m=0.01),
+                "snowy-dusk.png",
+            ),
+            (
+                "clear night",
+                make_weather(
+                    timestamp=night,
+                    code=1,
+                    is_day=False,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-clear-night.png",
+            ),
+            (
+                "partly cloudy night",
+                make_weather(
+                    timestamp=night,
+                    code=2,
+                    is_day=False,
+                    snow_depth_m=0.01,
+                ),
+                "snowy-cloudy-night.png",
+            ),
+            (
+                "snow cover precedes recent rain",
+                make_weather(
+                    timestamp=noon,
+                    snow_depth_m=0.01,
+                    rain_recently=True,
+                ),
+                "snowy-clear-day.png",
+            ),
+            (
+                "dense fog remains specific",
+                make_weather(
+                    timestamp=noon,
+                    visibility_m=500.0,
+                    snow_depth_m=0.01,
+                ),
+                "dense-fog-day.png",
+            ),
+            (
+                "active snowfall remains specific",
+                make_weather(
+                    timestamp=noon,
+                    code=73,
+                    snowfall_cm=0.2,
+                    snow_depth_m=0.01,
+                ),
+                "light-snow-day.png",
+            ),
+        ]
+
+        for label, weather, expected in cases:
+            with self.subTest(label=label):
+                self.assertEqual(pick(weather), expected)
 
     def test_mist_drizzle_and_firefly_proxy_boundaries(self) -> None:
         morning = datetime.fromisoformat("2026-06-10T08:00+09:00")
@@ -779,7 +897,7 @@ class WallpaperAssetTests(unittest.TestCase):
         actual = {path.name for path in WALLPAPER_DIR.glob("*.png")}
         referenced = referenced_png_literals()
 
-        self.assertEqual(len(actual), 66)
+        self.assertEqual(len(actual), 69)
         self.assertEqual(referenced, actual)
 
     def test_checksum_manifest_has_exact_asset_set_and_hashes(self) -> None:

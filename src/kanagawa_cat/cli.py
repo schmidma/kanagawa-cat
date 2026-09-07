@@ -244,6 +244,7 @@ def print_diagnostics(weather: Weather, context: SelectionContext, pick: str) ->
         "Precipitation / rain / showers / snowfall: "
         f"{weather.precip} / {weather.rain} / {weather.showers} mm / {weather.snowfall_cm} cm"
     )
+    print(f"Snow depth: {weather.snow_depth_m} m")
     print(f"Recent rain: {'yes' if weather.rain_recently else 'no'}")
     print(f"Selected wallpaper: {pick}")
     print(

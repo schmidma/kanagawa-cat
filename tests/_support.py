@@ -33,6 +33,7 @@ def weather_payload(
         "rain": 0.0,
         "showers": 0.0,
         "snowfall": 0.0,
+        "snow_depth": 0.0,
         "weather_code": weather_code,
         "cloud_cover": 10.0,
         "wind_speed_10m": 5.0,
