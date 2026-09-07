@@ -111,7 +111,8 @@ class SelectionTests(unittest.TestCase):
             (
                 "autumn golden hour",
                 make_weather(
-                    timestamp=datetime.fromisoformat("2026-09-10T17:00+09:00")
+                    timestamp=datetime.fromisoformat("2026-09-10T17:00+09:00"),
+                    sunset=datetime.fromisoformat("2026-09-10T20:00+09:00"),
                 ),
                 "maple-golden-hour.png",
             ),
@@ -1091,6 +1092,35 @@ class SelectionTests(unittest.TestCase):
 
         self.assertFalse(context.is_morning)
 
+    def test_sunset_defines_exact_two_hour_golden_afternoon_window(self) -> None:
+        sunset = datetime.fromisoformat("2026-09-10T20:00+09:00")
+        weather = make_weather(timestamp=sunset, sunset=sunset)
+        cases = [
+            (datetime.fromisoformat("2026-09-10T16:59+09:00"), False),
+            (datetime.fromisoformat("2026-09-10T17:00+09:00"), True),
+            (datetime.fromisoformat("2026-09-10T18:59+09:00"), True),
+            (datetime.fromisoformat("2026-09-10T19:00+09:00"), False),
+        ]
+
+        for selection_time, expected in cases:
+            with self.subTest(selection_time=selection_time):
+                context = SelectionContext.from_weather(weather, selection_time)
+                self.assertIs(context.is_late_afternoon, expected)
+
+        golden_context = SelectionContext.from_weather(
+            weather, datetime.fromisoformat("2026-09-10T17:00+09:00")
+        )
+        self.assertEqual(select_wallpaper(golden_context), "maple-golden-hour.png")
+
+    def test_golden_afternoon_window_can_cross_midnight(self) -> None:
+        sunset = datetime.fromisoformat("2026-09-11T01:30+09:00")
+        timestamp = datetime.fromisoformat("2026-09-10T23:00+09:00")
+        context = SelectionContext.from_weather(
+            make_weather(timestamp=timestamp, sunset=sunset)
+        )
+
+        self.assertTrue(context.is_late_afternoon)
+
     def test_sunset_defines_exact_dusk_window(self) -> None:
         sunset = datetime.fromisoformat("2026-04-10T18:30+09:00")
         weather = make_weather(timestamp=sunset, sunset=sunset)
@@ -1120,6 +1150,7 @@ class SelectionTests(unittest.TestCase):
         timestamp = datetime.fromisoformat("2026-04-10T18:30+09:00")
         context = SelectionContext.from_weather(make_weather(timestamp=timestamp))
 
+        self.assertFalse(context.is_late_afternoon)
         self.assertFalse(context.is_dusk)
 
     def test_context_uses_weather_location_time_and_explicit_override(self) -> None:

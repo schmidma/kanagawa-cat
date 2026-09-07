@@ -11,9 +11,9 @@ SPRING_MONTHS: frozenset[int] = frozenset({3, 4, 5})
 SUMMER_MONTHS: frozenset[int] = frozenset({6, 7, 8})
 AUTUMN_MONTHS: frozenset[int] = frozenset({9, 10, 11})
 CHERRY_BLOSSOM_MONTHS: frozenset[int] = frozenset({3, 4})
-LATE_AFTERNOON_HOURS = range(16, 20)
 MORNING_WINDOW = timedelta(hours=3)
 DUSK_WINDOW = timedelta(hours=1)
+GOLDEN_AFTERNOON_WINDOW = timedelta(hours=2)
 
 WARM_DAY_MIN_TEMPERATURE_C = 22.0
 WARM_NIGHT_MIN_TEMPERATURE_C = 16.0
@@ -140,7 +140,11 @@ class SelectionContext:
 
     @property
     def is_late_afternoon(self) -> bool:
-        return self.hour in LATE_AFTERNOON_HOURS
+        sunset = self.sunset
+        if sunset is None:
+            return False
+        golden_end = sunset - DUSK_WINDOW
+        return golden_end - GOLDEN_AFTERNOON_WINDOW <= self.selection_time < golden_end
 
     @property
     def sunset(self) -> datetime | None:

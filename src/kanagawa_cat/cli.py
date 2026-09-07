@@ -236,6 +236,7 @@ def print_diagnostics(weather: Weather, context: SelectionContext, pick: str) ->
         f"(month={context.month} hour={context.hour} day-of-year={context.doy})"
     )
     print(f"Morning: {'yes' if context.is_morning else 'no'}")
+    print(f"Golden afternoon: {'yes' if context.is_late_afternoon else 'no'}")
     print(f"Dusk: {'yes' if context.is_dusk else 'no'}")
     print(f"WMO code / condition: {raw_code} / {weather.condition}")
     print(f"Daylight: {daylight}")
