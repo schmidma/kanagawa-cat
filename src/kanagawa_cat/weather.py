@@ -47,7 +47,6 @@ OPEN_METEO_HOURLY_FIELDS = (
     "rain",
     "showers",
     "snowfall",
-    "weather_code",
     "cloud_cover",
     "cloud_cover_low",
     "visibility",
@@ -449,17 +448,9 @@ def required_hourly_number(hourly: JsonObject, index: int, name: str) -> float:
 
 
 def _rain_in_hour(hourly: JsonObject, index: int) -> bool:
-    code = required_integer(
-        json_sequence_value(hourly, "weather_code", index),
-        f"hourly.weather_code[{index}]",
-    )
     rain = required_hourly_number(hourly, index, "rain")
     showers = required_hourly_number(hourly, index, "showers")
-    return (
-        weather_code_condition(code) in RAIN_CONDITIONS
-        or rain > RECENT_RAIN_PRECIP_MM
-        or showers > RECENT_RAIN_PRECIP_MM
-    )
+    return rain + showers > RECENT_RAIN_PRECIP_MM
 
 
 def was_rain_recently(payload: JsonObject, timestamp: datetime, hours: float) -> bool:

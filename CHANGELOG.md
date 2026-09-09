@@ -17,7 +17,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Rain, snowfall, rain-shower, cloud, fog, and mist selection now combines WMO conditions with direct measurements without downgrading reported severity.
+- Current rain, snowfall, rain-shower, cloud, fog, and mist selection now combines WMO conditions with direct measurements without downgrading reported severity.
+- Post-rain scenes now require more than 0.1 mm of combined hourly rain and showers; historical WMO codes alone no longer mark the ground as wet.
 - Morning, golden-afternoon, and dusk periods now follow the configured location's sunrise and sunset.
 - Connection-level weather failures now preserve the current wallpaper for one hour after the last successful live update, then apply the unavailable-weather fallback and return success.
 - HTTP, decoding, and weather-response parsing errors apply the indeterminate wallpaper and return a nonzero status.

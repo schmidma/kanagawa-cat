@@ -300,12 +300,25 @@ class WeatherParsingTests(unittest.TestCase):
                 weather = parse_weather(weather_payload(hourly=hourly), 3.0)
                 self.assertTrue(weather.rain_recently)
 
-    def test_rainy_wmo_condition_counts_without_reported_rain_amount(self) -> None:
+    def test_rainy_wmo_condition_without_reported_rain_is_not_recent(self) -> None:
         hourly = {
             "time": ["2026-04-10T09:30", "2026-04-10T11:00"],
             "weather_code": [0, 95],
             "rain": [0.0, 0.0],
             "showers": [0.0, 0.0],
+            "cloud_cover_low": [5.0, 5.0],
+            "visibility": [100000.0, 100000.0],
+        }
+
+        self.assertFalse(
+            parse_weather(weather_payload(hourly=hourly), 3.0).rain_recently
+        )
+
+    def test_rain_and_showers_are_combined_for_recent_rain_threshold(self) -> None:
+        hourly = {
+            "time": ["2026-04-10T09:30", "2026-04-10T11:00"],
+            "rain": [0.0, 0.06],
+            "showers": [0.0, 0.06],
             "cloud_cover_low": [5.0, 5.0],
             "visibility": [100000.0, 100000.0],
         }
@@ -474,7 +487,7 @@ class WeatherParsingTests(unittest.TestCase):
 
     def test_recent_rain_fields_are_required_for_each_in_window_hour(self) -> None:
         missing = object()
-        for field in ("weather_code", "rain", "showers"):
+        for field in ("rain", "showers"):
             for invalid in (missing, None, True, float("nan"), "invalid"):
                 with self.subTest(field=field, invalid=invalid):
                     hourly = weather_payload()["hourly"]
@@ -484,11 +497,6 @@ class WeatherParsingTests(unittest.TestCase):
                         hourly[field] = [invalid]
                     with self.assertRaises(ValueError):
                         parse_weather(weather_payload(hourly=hourly), 3.0)
-
-        hourly = weather_payload()["hourly"]
-        hourly["weather_code"] = [2.5]
-        with self.assertRaises(ValueError):
-            parse_weather(weather_payload(hourly=hourly), 3.0)
 
 
 class WeatherTransportTests(unittest.TestCase):
