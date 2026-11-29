@@ -1,10 +1,13 @@
 # Kanagawa Cat
 
-Kanagawa Cat selects a 4K wallpaper based on the current weather, season, and time of day, then applies it through DankMaterialShell (DMS) or GNOME.
+Kanagawa Cat selects a 4K wallpaper based on the current weather, season, and time of day. It supports DankMaterialShell (DMS) and GNOME on Linux, with an experimental native menu-bar app for macOS.
 
-This is an experimental Linux project. It currently targets DMS 1.5.3 or GNOME 42+, systemd user services, and Northern Hemisphere seasons.
+- **Linux:** DMS 1.5.3 or GNOME 42+, with systemd user services. Setup is below.
+- **macOS:** macOS 14+, built with Xcode. See the [macOS guide](macos/README.md).
 
-## Setup
+Seasonal variants currently follow Northern Hemisphere months.
+
+## Linux setup
 
 You need Python 3.12 or newer, systemd, network access, GNU coreutils, findutils, grep, sed, and either DMS or GNOME. The GNOME backend requires `gsettings` and the `picture-uri` and `picture-uri-dark` background settings.
 
@@ -127,7 +130,7 @@ uv run ruff format --check .
 uv run basedpyright
 ```
 
-Set a release version with `uv version VERSION`; uv updates `pyproject.toml` and `uv.lock`, and the installer embeds that metadata into the application. `install.sh` installs the application directly from the source checkout. Wheel and package-index installation are not supported yet.
+Set a Linux release version with `uv version VERSION`; uv updates `pyproject.toml` and `uv.lock`, and the installer embeds that metadata into the application. `install.sh` installs the Linux application directly from the source checkout. Wheel and package-index installation are not supported yet. For native macOS development, see the [macOS guide](macos/README.md#development).
 
 ## Licenses
 

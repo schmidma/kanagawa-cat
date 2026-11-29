@@ -1,0 +1,86 @@
+name: macOS
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'macos/**'
+      - 'wallpapers/**'
+      - 'tests/fixtures/clear-day.json'
+      - 'LICENSE'
+      - 'LICENSE-ARTWORK'
+      - 'ARTWORK.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths:
+      - 'macos/**'
+      - 'wallpapers/**'
+      - 'tests/fixtures/clear-day.json'
+      - 'LICENSE'
+      - 'LICENSE-ARTWORK'
+      - 'ARTWORK.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run native unit tests
+        run: |
+          xcodebuild -version
+          xcodebuild -project macos/KanagawaCat.xcodeproj -scheme KanagawaCat \
+            -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath "$RUNNER_TEMP/kanagawa-cat" ONLY_ACTIVE_ARCH=YES test
+
+      - name: Build universal Release app
+        run: |
+          xcodebuild -project macos/KanagawaCat.xcodeproj -scheme KanagawaCat \
+            -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/kanagawa-cat" \
+            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO build
+
+      - name: Verify and package app
+        run: |
+          app="$RUNNER_TEMP/kanagawa-cat/Build/Products/Release/Kanagawa Cat.app"
+          lipo "$app/Contents/MacOS/Kanagawa Cat" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --verbose=2 "$app"
+          signature=$(codesign --display --verbose=4 "$app" 2>&1)
+          printf '%s\n' "$signature"
+          grep -Fxq 'Signature=adhoc' <<< "$signature"
+
+          resources="$app/Contents/Resources"
+          diff -qr wallpapers "$resources/wallpapers"
+          for file in LICENSE LICENSE-ARTWORK ARTWORK.md THIRD_PARTY_NOTICES.md; do
+            cmp "$file" "$resources/$file"
+          done
+
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Kanagawa-Cat.app.zip"
+
+      - name: Upload app ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Kanagawa-Cat-macOS
+          path: ${{ runner.temp }}/Kanagawa-Cat.app.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

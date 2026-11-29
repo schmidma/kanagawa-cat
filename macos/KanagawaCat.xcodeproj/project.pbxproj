@@ -1,0 +1,166 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B00000000000000000000001 /* KanagawaCatApp.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001; };
+		B00000000000000000000002 /* CatSettings.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002; };
+		B00000000000000000000003 /* Coordinator.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003; };
+		B00000000000000000000004 /* DesktopWallpaper.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000004; };
+		B00000000000000000000005 /* WeatherClient.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000005; };
+		B00000000000000000000006 /* WeatherParser.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000006; };
+		B00000000000000000000007 /* Weather.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000007; };
+		B00000000000000000000008 /* Selection.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000008; };
+		B00000000000000000000009 /* Preferences.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009; };
+		B00000000000000000000010 /* wallpapers */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010; };
+		B00000000000000000000011 /* LICENSE */ = {isa = PBXBuildFile; fileRef = F00000000000000000000011; };
+		B00000000000000000000012 /* LICENSE-ARTWORK */ = {isa = PBXBuildFile; fileRef = F00000000000000000000012; };
+		B00000000000000000000013 /* ARTWORK.md */ = {isa = PBXBuildFile; fileRef = F00000000000000000000013; };
+		B00000000000000000000014 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014; };
+		B00000000000000000000021 /* WeatherTests.swift */ = {isa = PBXBuildFile; fileRef = F00000000000000000000021; };
+		B00000000000000000000022 /* clear-day.json */ = {isa = PBXBuildFile; fileRef = F00000000000000000000022; };
+		B00000000000000000000026 /* WeatherParser.swift (tests) */ = {isa = PBXBuildFile; fileRef = F00000000000000000000006; };
+		B00000000000000000000027 /* Weather.swift (tests) */ = {isa = PBXBuildFile; fileRef = F00000000000000000000007; };
+		B00000000000000000000028 /* Selection.swift (tests) */ = {isa = PBXBuildFile; fileRef = F00000000000000000000008; };
+		B00000000000000000000029 /* Preferences.swift (tests) */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanagawaCatApp.swift; sourceTree = "<group>"; };
+		F00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatSettings.swift; sourceTree = "<group>"; };
+		F00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Coordinator.swift; sourceTree = "<group>"; };
+		F00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWallpaper.swift; sourceTree = "<group>"; };
+		F00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherClient.swift; sourceTree = "<group>"; };
+		F00000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherParser.swift; sourceTree = "<group>"; };
+		F00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Weather.swift; sourceTree = "<group>"; };
+		F00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Selection.swift; sourceTree = "<group>"; };
+		F00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
+		F00000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = folder; name = wallpapers; path = ../wallpapers; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = ../LICENSE; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = text; name = "LICENSE-ARTWORK"; path = "../LICENSE-ARTWORK"; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = ARTWORK.md; path = ../ARTWORK.md; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = THIRD_PARTY_NOTICES.md; path = ../THIRD_PARTY_NOTICES.md; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000021 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherTests.swift; sourceTree = "<group>"; };
+		F00000000000000000000022 = {isa = PBXFileReference; lastKnownFileType = text.json; name = "clear-day.json"; path = "../tests/fixtures/clear-day.json"; sourceTree = SOURCE_ROOT; };
+		F00000000000000000000031 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Kanagawa Cat.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F00000000000000000000032 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KanagawaCatTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000001 = {isa = PBXGroup; children = (
+			A00000000000000000000002 /* Sources */, A00000000000000000000003 /* Tests */,
+			A00000000000000000000004 /* Resources */, F00000000000000000000015 /* Info.plist */,
+			A00000000000000000000005 /* Products */,
+		); sourceTree = "<group>"; };
+		A00000000000000000000002 = {isa = PBXGroup; path = Sources; children = (
+			F00000000000000000000001, F00000000000000000000002, F00000000000000000000003,
+			F00000000000000000000004, F00000000000000000000005, F00000000000000000000006,
+			F00000000000000000000007, F00000000000000000000008, F00000000000000000000009,
+		); sourceTree = "<group>"; };
+		A00000000000000000000003 = {isa = PBXGroup; path = Tests; children = (F00000000000000000000021, F00000000000000000000022,); sourceTree = "<group>"; };
+		A00000000000000000000004 = {isa = PBXGroup; name = "Repository Resources"; children = (
+			F00000000000000000000010, F00000000000000000000011, F00000000000000000000012,
+			F00000000000000000000013, F00000000000000000000014,
+		); sourceTree = "<group>"; };
+		A00000000000000000000005 = {isa = PBXGroup; name = Products; children = (F00000000000000000000031, F00000000000000000000032,); sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000011 /* KanagawaCat */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000000000000000000002;
+			buildPhases = (A00000000000000000000021, A00000000000000000000022, A00000000000000000000023,);
+			buildRules = (); dependencies = ();
+			name = KanagawaCat; productName = "Kanagawa Cat"; productReference = F00000000000000000000031;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000012 /* KanagawaCatTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000000000000000000003;
+			buildPhases = (A00000000000000000000024, A00000000000000000000025, A00000000000000000000026,);
+			buildRules = (); dependencies = ();
+			name = KanagawaCatTests; productName = KanagawaCatTests; productReference = F00000000000000000000032;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000010 = {
+			isa = PBXProject;
+			attributes = {BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 1500; LastUpgradeCheck = 1500; };
+			buildConfigurationList = C00000000000000000000001;
+			compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0;
+			knownRegions = (en, Base,);
+			mainGroup = A00000000000000000000001; productRefGroup = A00000000000000000000005;
+			projectDirPath = ""; projectRoot = "";
+			targets = (A00000000000000000000011, A00000000000000000000012,);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000021 /* App Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+			B00000000000000000000001, B00000000000000000000002, B00000000000000000000003,
+			B00000000000000000000004, B00000000000000000000005, B00000000000000000000006,
+			B00000000000000000000007, B00000000000000000000008, B00000000000000000000009,
+		); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000024 /* Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+			B00000000000000000000021, B00000000000000000000026, B00000000000000000000027,
+			B00000000000000000000028, B00000000000000000000029,
+		); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000022 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000025 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000023 /* App Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+			B00000000000000000000010, B00000000000000000000011, B00000000000000000000012,
+			B00000000000000000000013, B00000000000000000000014,
+		); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000026 /* Test Fixture */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B00000000000000000000022,); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C00000000000000000000011 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Manual; SDKROOT = macosx;
+			MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0;
+			DEBUG_INFORMATION_FORMAT = dwarf; ONLY_ACTIVE_ARCH = YES;
+			SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+		}; name = Debug; };
+		C00000000000000000000012 /* Project Release */ = {isa = XCBuildConfiguration; buildSettings = {
+			CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Manual; SDKROOT = macosx;
+			MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0;
+			DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O";
+		}; name = Release; };
+		C00000000000000000000021 /* App Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			ENABLE_APP_SANDBOX = NO; INFOPLIST_FILE = Info.plist;
+			PRODUCT_BUNDLE_IDENTIFIER = "com.schmidma.kanagawa-cat"; PRODUCT_NAME = "Kanagawa Cat";
+		}; name = Debug; };
+		C00000000000000000000022 /* App Release */ = {isa = XCBuildConfiguration; buildSettings = {
+			ENABLE_APP_SANDBOX = NO; INFOPLIST_FILE = Info.plist;
+			PRODUCT_BUNDLE_IDENTIFIER = "com.schmidma.kanagawa-cat"; PRODUCT_NAME = "Kanagawa Cat";
+		}; name = Release; };
+		C00000000000000000000031 /* Tests Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = "com.schmidma.kanagawa-cat.tests";
+			PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES;
+		}; name = Debug; };
+		C00000000000000000000032 /* Tests Release */ = {isa = XCBuildConfiguration; buildSettings = {
+			GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = "com.schmidma.kanagawa-cat.tests";
+			PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES;
+		}; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000011, C00000000000000000000012,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000021, C00000000000000000000022,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000031, C00000000000000000000032,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = A00000000000000000000010;
+}
